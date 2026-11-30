@@ -625,8 +625,14 @@ function ModuloNoShow({ usuario }) {
   const [filtro, setFiltro] = useState("todos");
   const quien = (usuario && (usuario.nombre || usuario.email)) || "Brain";
 
-  // Llave del no show: fecha|SC|placa, sin espacios y en mayúsculas en ambos lados.
-  const clave = (f) => `${String(f.fecha || "").slice(0, 10)}|${String(f.sc || "").trim().toUpperCase()}|${String(f.placa || "").trim().toUpperCase()}`;
+  // Llave del no show: fecha|SC|placa|ruta (30-nov-2026). La ruta (travel_id)
+  // distingue dos no show de la misma placa el mismo día. Los de la Bitácora
+  // antigua no tienen ruta y quedan como fecha|SC|placa.
+  const clave = (f) => `${String(f.fecha || "").slice(0, 10)}|${String(f.sc || "").trim().toUpperCase()}|${String(f.placa || "").trim().toUpperCase()}`
+    + (f.travel_id ? `|${String(f.travel_id).trim()}` : "");
+  // Código oficial en la prefactura (igual que fn_noshow_codigo en la base)
+  const codigo = (f) => `noshow|${clave(f)}`;
+  const claveAntigua = (f) => `${String(f.fecha || "").slice(0, 10)}|${String(f.sc || "").trim().toUpperCase()}|${String(f.placa || "").trim().toUpperCase()}`;
 
   // Códigos de los no show que ya están en alguna prefactura (noshow|fecha|SC|placa).
   const [idsEnPref, setIdsEnPref] = useState(new Set());
@@ -649,8 +655,8 @@ function ModuloNoShow({ usuario }) {
     // Si no se pudo leer lo publicado, se avisa: nunca se muestra todo como "no se publicó".
     if (cs.error) { setMsg({ ok: false, txt: "No se pudieron leer los no show publicados: " + cs.error.message }); setFilas([]); return; }
     const m = {};
-    const k3 = (fe, sc, pl) => `${String(fe || "").slice(0, 10)}|${String(sc || "").trim().toUpperCase()}|${String(pl || "").trim().toUpperCase()}`;
-    for (const c of (cs.data || [])) m[k3(c.fecha, c.service_center, c.placa)] = c;
+    const k3 = (fe, sc, pl, tr) => `${String(fe || "").slice(0, 10)}|${String(sc || "").trim().toUpperCase()}|${String(pl || "").trim().toUpperCase()}` + (tr ? `|${String(tr).trim()}` : "");
+    for (const c of (cs.data || [])) m[k3(c.fecha, c.service_center, c.placa, c.travel_id)] = c;
     const ids = new Set();
     for (const r of (pf.data || [])) for (const d of (Array.isArray(r.detalle) ? r.detalle : [])) {
       const id = String((d && d._id) || "");
@@ -701,7 +707,7 @@ function ModuloNoShow({ usuario }) {
       const { data: res, error } = await sb.rpc("fn_agregar_cobro_prefactura", {
         p_semana: semRuta, p_empresa: f.empresa, p_sc: f.sc,
         p_linea: {
-          _id: `noshow|${f.fecha}|${f.sc}|${f.placa}`,
+          _id: codigo(f),
           origen: "ajuste", es_manual: true, service_center_id: f.sc,
           fecha: f.fecha, placa: f.placa, id_ruta: "—",
           driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}`,
@@ -720,7 +726,7 @@ function ModuloNoShow({ usuario }) {
         // La prefactura todavía está "Sin generar": se crea en borrador con la
         // vista previa de Conciliación más este no show (igual que el PNR).
         const linea = {
-          _id: `noshow|${f.fecha}|${f.sc}|${f.placa}`,
+          _id: codigo(f),
           origen: "ajuste", es_manual: true, service_center_id: f.sc,
           fecha: f.fecha, placa: f.placa, id_ruta: "—",
           driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}`,
@@ -764,8 +770,16 @@ function ModuloNoShow({ usuario }) {
       if (c.aplicado_semana) {
         const { data: res, error } = await sb.rpc("fn_quitar_cobro_prefactura", {
           p_semana: Number(c.aplicado_semana), p_empresa: f.empresa, p_sc: f.sc,
-          p_id: `noshow|${f.fecha}|${f.sc}|${f.placa}`,
+          p_id: codigo(f),
         });
+        // Prefacturas antiguas: la línea puede tener el código sin ruta
+        if (!error && res && res.ok === false && res.motivo !== "enviada" && f.travel_id) {
+          const r2 = await sb.rpc("fn_quitar_cobro_prefactura", {
+            p_semana: Number(c.aplicado_semana), p_empresa: f.empresa, p_sc: f.sc,
+            p_id: `noshow|${claveAntigua(f)}`,
+          });
+          if (!r2.error && r2.data && r2.data.ok !== false) { res.ok = true; }
+        }
         if (error || (res && res.ok === false)) {
           avisoPref = ` ⚠️ OJO: no se pudo sacar de la prefactura de la semana ${c.aplicado_semana}` +
             ((res && res.motivo === "enviada") ? " porque ya se envió al tercero: corresponde REEMBOLSARLE ese monto." : `: ${(error && error.message) || (res && res.motivo) || "error"}. Revísalo en Conciliación.`);
