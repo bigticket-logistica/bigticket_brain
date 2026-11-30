@@ -4949,8 +4949,10 @@ function MantCombModelos({ quien }) {
   useEffect(() => { cargar().catch(() => setFilas([])); }, []);
   if (filas === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
   const g = async (x) => { setMsg(""); try { await rpc("fn_comb_rend_modelo_guardar", { p_id: x.id, p_marca: x.marca, p_modelo: x.modelo, p_anio: x.anio === "" || x.anio === null ? null : Number(x.anio), p_rend: x.rendimiento === "" || x.rendimiento === null ? null : Number(String(x.rendimiento).replace(",", ".")), p_fuente: x.fuente || null, p_por: quien }); setN(vacio); setMsg("Guardado"); cargar(); } catch (e) { setMsg(e.message); } };
-  const tiene = (v) => filas.some((r) => r.marca === String(v.marca).toUpperCase() && r.modelo === String(v.modelo).toUpperCase() && (r.anio === null || r.anio === v.anio));
-  const combos = {}; vehs.forEach((v) => { const k = `${String(v.marca).toUpperCase()}|${String(v.modelo).toUpperCase()}|${v.anio || ""}`; (combos[k] = combos[k] || { ...v, n: 0, con: tiene(v) }).n++; });
+  // Comparación sin espacios de más (inicio, final, dobles o invisibles de Excel) ni mayúsculas, igual que el cálculo
+  const nt = (t) => String(t || "").replace(/[\u00a0\t]/g, " ").replace(/\s+/g, " ").trim().toUpperCase();
+  const tiene = (v) => filas.some((r) => nt(r.marca) === nt(v.marca) && nt(r.modelo) === nt(v.modelo) && (r.anio === null || r.anio === v.anio));
+  const combos = {}; vehs.forEach((v) => { const k = `${nt(v.marca)}|${nt(v.modelo)}|${v.anio || ""}`; (combos[k] = combos[k] || { ...v, marca: nt(v.marca), modelo: nt(v.modelo), n: 0, con: tiene(v) }).n++; });
   const faltan = Object.values(combos).filter((c) => !c.con);
   const celda = { padding: "6px 8px", borderBottom: `1px solid ${C.borde}`, fontSize: 12.5 };
   return (
@@ -4966,7 +4968,7 @@ function MantCombModelos({ quien }) {
           <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Marca", "Modelo", "Año", "Rendimiento km/lt", "Fuente", "Patentes", "Última edición", ""].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
           <tbody>{filas.length === 0 ? <tr><td colSpan={8} style={{ ...celda, color: C.tenue }}>Todavía sin rendimientos por modelo.</td></tr> : filas.map((x) => (
             <tr key={x.id}><td style={celda}>{x.marca}</td><td style={celda}>{x.modelo}</td><td style={celda}>{x.anio || "todos"}</td><td style={{ ...celda, fontWeight: 700 }}>{x.rendimiento}</td><td style={celda}>{x.fuente || "—"}</td>
-              <td style={celda}>{vehs.filter((v) => String(v.marca).toUpperCase() === x.marca && String(v.modelo).toUpperCase() === x.modelo && (x.anio === null || v.anio === x.anio)).length}</td>
+              <td style={celda} title={vehs.filter((v) => nt(v.marca) === nt(x.marca) && nt(v.modelo) === nt(x.modelo) && (x.anio === null || v.anio === x.anio)).map((v) => v.patente).join(", ")}>{vehs.filter((v) => nt(v.marca) === nt(x.marca) && nt(v.modelo) === nt(x.modelo) && (x.anio === null || v.anio === x.anio)).length}</td>
               <td style={{ ...celda, fontSize: 11.5, color: C.tenue }}>{x.actualizado_por} · {fh(x.actualizado_at)}</td>
               <td style={celda}><a style={{ cursor: "pointer", color: C.navy }} onClick={() => setN({ id: x.id, marca: x.marca, modelo: x.modelo, anio: x.anio || "", rendimiento: String(x.rendimiento), fuente: x.fuente || "" })}>Editar</a>{" · "}
                 <a style={{ cursor: "pointer", color: C.rojo }} onClick={() => window.confirm(`¿Eliminar el rendimiento de ${x.marca} ${x.modelo}?`) && g({ ...x, rendimiento: null })}>Eliminar</a></td></tr>))}</tbody>

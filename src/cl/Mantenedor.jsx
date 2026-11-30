@@ -173,7 +173,7 @@ function Vehiculos({ quien, usuario }) {
   const [sites, setSites] = useState([]);
   const [empresas, setEmpresas] = useState([]);
   const [editores, setEditores] = useState("");
-  const [f, setF] = useState({ texto: "", estado: "ACTIVO", ceco: "", falta: "" });
+  const [f, setF] = useState({ texto: "", estado: "ACTIVO", ceco: "", falta: "", tarifa: "" });
   const [ed, setEd] = useState(null);         // { nuevo, orig, datos }
   const [hist, setHist] = useState(null);
   const [msg, setMsg] = useState("");
@@ -195,6 +195,7 @@ function Vehiculos({ quien, usuario }) {
   const rutEmp = (x) => x.rut || x.rut_empresa || "";
   const vis = filas.filter((x) => (f.estado === "TODOS" || (f.estado === "ACTIVO" ? (x.estado || "ACTIVO").toUpperCase() === "ACTIVO" : (x.estado || "ACTIVO").toUpperCase() !== "ACTIVO"))
     && (!f.ceco || (f.ceco === "__sin" ? !x.ceco : x.ceco === f.ceco))
+    && (!f.tarifa || (f.tarifa === "__sin" ? !x.tipo_tarifa : x.tipo_tarifa === f.tarifa))
     && (!f.falta || (f.falta === "dir" ? !x.direccion_estacionamiento : f.falta === "site" ? !x.site : f.falta === "km" ? x.km_domicilio_site === null || x.km_domicilio_site === undefined : f.falta === "empresa" ? !x.rut_empresa : !x.tipo_tarifa))
     && (!f.texto || `${x.patente} ${x.empresa || ""} ${x.marca || ""} ${x.modelo || ""} ${x.ceco || ""} ${x.direccion_estacionamiento || ""}`.toLowerCase().includes(f.texto.toLowerCase())));
   const abrir = (x) => { setMsg(""); setHist(null); setEd({ nuevo: !x, orig: x || {}, datos: x ? { ...x } : { patente: "", estado: "ACTIVO" } }); };
@@ -240,6 +241,11 @@ function Vehiculos({ quien, usuario }) {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <input className="mt-in" style={{ minWidth: 260 }} placeholder="Patente, empresa, marca, CECO o dirección" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
           <select className="mt-in" value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}><option value="ACTIVO">Activos</option><option value="OTROS">Inactivos, vendidos…</option><option value="TODOS">Todos</option></select>
+          <select className="mt-in" value={f.tarifa} onChange={(e) => setF({ ...f, tarifa: e.target.value })}>
+            <option value="">Todos los tipos de tarifa</option>
+            {VEH_TARIFAS.map((t) => <option key={t} value={t}>{t} ({filas.filter((x) => x.tipo_tarifa === t && (x.estado || "ACTIVO").toUpperCase() === "ACTIVO").length})</option>)}
+            <option value="__sin">Sin tipo de tarifa</option>
+          </select>
           <select className="mt-in" value={f.ceco} onChange={(e) => setF({ ...f, ceco: e.target.value })}><option value="">Todos los CECO</option><option value="__sin">Sin CECO</option>{cecos.map((c) => <option key={c}>{c}</option>)}</select>
           <select className="mt-in" value={f.falta} onChange={(e) => setF({ ...f, falta: e.target.value })}>
             <option value="">Sin filtro de datos faltantes</option>
