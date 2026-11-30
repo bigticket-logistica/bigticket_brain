@@ -5878,8 +5878,16 @@ function AltaVehiculosPersonal({ onCreada }) {
               </span>
               <button onClick={async () => {
                 const nuevo = r.estado === "baja" ? "activo" : "baja";
-                if (!confirm(nuevo === "baja" ? "¿Dar de baja este registro del padrón? (la empresa lo verá como Baja)" : "¿Reactivar este registro?")) return;
-                const { error } = await sb.from("flota_personal_terceros").update({ estado: nuevo, actualizado_at: new Date().toISOString() }).eq("id", r.id);
+                // Motivo obligatorio: queda en el registro de cambios con el usuario
+                const motivo = window.prompt(nuevo === "baja"
+                  ? "Dar de baja este registro del padrón (la empresa lo verá como Baja).\n\n¿Por qué se da de baja? (obligatorio)"
+                  : "Reactivar este registro.\n\n¿Por qué se reactiva? (obligatorio)");
+                if (motivo === null) return;
+                if (!motivo.trim()) { alert("El motivo es obligatorio."); return; }
+                const { error } = await sb.from("flota_personal_terceros").update({
+                  estado: nuevo, actualizado_at: new Date().toISOString(),
+                  motivo_cambio: motivo.trim(), actualizado_por: window.__PERFIL_EMAIL || null,
+                }).eq("id", r.id);
                 if (error) { alert("No se pudo actualizar: " + error.message); return; }
                 cargarPadron(terceroId);
               }} style={{ background: "#fff", color: r.estado === "baja" ? "#166534" : "#c0392b", border: "1px solid " + (r.estado === "baja" ? "#b7e0c2" : "#f0c4c4"), borderRadius: 7, padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "'Open Sans',sans-serif" }}>

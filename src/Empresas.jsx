@@ -553,23 +553,23 @@ function DetalleEmpresa({ empresa, onVolver, onActualizada }) {
       if (s.tipo === "empresa") {
         // Baja total: empresa + todo su padrón
         await sb.from("terceros").update({ estado_operacional: "baja", motivo_estado: `Baja de empresa ${s.folio}: ${s.motivo}`, estado_actualizado_at: new Date().toISOString(), estado_actualizado_por: window.__PERFIL_EMAIL || "analista_brain" }).eq("id", empresa.tercero_id);
-        await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString() }).eq("tercero_id", empresa.tercero_id);
+        await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString(), motivo_cambio: `Solicitud ${s.folio}: ${s.motivo || ""}${respuesta ? " · " + respuesta : ""}`, actualizado_por: window.__PERFIL_EMAIL || null }).eq("tercero_id", empresa.tercero_id);
         onActualizada({ ...empresa, estado_operacional: "baja" });
       } else {
         // Baja puntual: por padron_id (exacto), luego certificacion_id, con respaldo por placa/nombre
         for (const it of items) {
           if (it.padron_id) {
-            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString() })
+            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString(), motivo_cambio: `Solicitud ${s.folio}: ${s.motivo || ""}${respuesta ? " · " + respuesta : ""}`, actualizado_por: window.__PERFIL_EMAIL || null })
               .eq("tercero_id", empresa.tercero_id).eq("id", it.padron_id);
             continue;
           }
           if (it.certificacion_id) {
-            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString() })
+            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString(), motivo_cambio: `Solicitud ${s.folio}: ${s.motivo || ""}${respuesta ? " · " + respuesta : ""}`, actualizado_por: window.__PERFIL_EMAIL || null })
               .eq("tercero_id", empresa.tercero_id).eq("certificacion_id", it.certificacion_id);
           }
           const campo = it.placa ? ["placa", it.placa.toUpperCase().trim()] : it.nombre ? ["nombre", it.nombre.trim()] : null;
           if (campo) {
-            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString() })
+            await sb.from("flota_personal_terceros").update({ estado: "baja", actualizado_at: new Date().toISOString(), motivo_cambio: `Solicitud ${s.folio}: ${s.motivo || ""}${respuesta ? " · " + respuesta : ""}`, actualizado_por: window.__PERFIL_EMAIL || null })
               .eq("tercero_id", empresa.tercero_id).ilike(campo[0], campo[1]);
           }
         }
