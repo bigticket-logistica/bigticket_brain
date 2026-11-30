@@ -114,6 +114,54 @@ const lineaId = (d) => d._id || `m|${String(d.fecha || "").slice(0, 10)}|${d.pla
 
 const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+// ── Agregar líneas a la prefactura aunque todavía esté "Sin generar" ─────────
+// Mismo camino que usa el PNR: si la prefactura no existe, se crea en borrador
+// con TODOS los viajes de la vista previa (lo mismo que muestra Conciliación)
+// más las líneas nuevas, y los totales con el mismo cálculo (recalcSC), así el
+// PDF cuadra. Nunca duplica: una línea cuyo código ya está, no se vuelve a
+// agregar (y la base además quita repetidos al guardar). No toca prefacturas
+// enviadas o pagadas.
+async function agregarLineasConciliacion({ semana, empresa, sc, lineas, quien, origenLinea, motivoDe }) {
+  const { data: conc } = await sb.from("conciliaciones_terceros")
+    .select("detalle, total_cobros, estado")
+    .eq("empresa_nombre", empresa).eq("service_center", sc).eq("semana", semana).maybeSingle();
+  if (conc && ["enviada", "pagada"].includes(String(conc.estado || "").toLowerCase())) {
+    return { agregadas: 0, motivo: "enviada" };
+  }
+  let actuales;
+  if (conc && Array.isArray(conc.detalle) && conc.detalle.length) {
+    actuales = conc.detalle.map(d => ({ ...d, _id: d._id || lineaId(d), origen: d.origen || "motor" }));
+  } else {
+    const { data: motor, error: eRpc } = await sb.rpc("get_conciliacion_terceros_detalle",
+      { p_semana: semana, p_empresa: empresa, p_sc: sc });
+    if (eRpc) throw eRpc;
+    actuales = (motor || []).map(d => ({ ...d, _id: lineaId(d), origen: d.origen || "motor" }));
+  }
+  const yaEstan = new Set(actuales.map(lineaId));
+  const nuevas = lineas.filter(l => !yaEstan.has(l._id));
+  if (!nuevas.length) return { agregadas: 0, motivo: "ya_estaba" };
+
+  const filasSC = actuales.concat(nuevas);
+  const { inicio } = rangoSemana(semana);
+  const tot = recalcSC(filasSC, Number((conc && conc.total_cobros) || 0));
+  const { error: eUp } = await sb.from("conciliaciones_terceros").upsert({
+    empresa_nombre: empresa, service_center: sc, semana,
+    semana_inicio: inicio.toISOString().slice(0, 10), estado: "borrador",
+    total_neto: tot.neto, iva_16: tot.iva, total_bruto: tot.bruto,
+    total_cobros: tot.cobros, liquido_pago: tot.liquido,
+    n_viajes: tot.nViajes, n_no_pago: tot.nNoPago,
+    detalle: filasSC, tiene_ajustes: true,
+    generado_at: new Date().toISOString(),
+  }, { onConflict: "empresa_nombre,service_center,semana" });
+  if (eUp) throw eUp;
+  await sb.from("conciliacion_terceros_ajustes").insert(nuevas.map(l => ({
+    empresa_nombre: empresa, service_center: sc, semana,
+    accion: "agregar", origen_linea: origenLinea, linea: l,
+    motivo: motivoDe(l), usuario: quien,
+  })));
+  return { agregadas: nuevas.length, motivo: conc ? "agregada" : "creada" };
+}
+
 const fechaHora = (ts) => {
   if (!ts) return "—";
   const d = new Date(ts);
@@ -669,7 +717,31 @@ function ModuloNoShow({ usuario }) {
       } else if (res?.motivo === "enviada") {
         setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
       } else {
-        setMsg({ ok: false, txt: `Todavía no hay prefactura de ${f.empresa} para la semana ${semRuta}. Genérala en Conciliación y vuelve a presionar.` });
+        // La prefactura todavía está "Sin generar": se crea en borrador con la
+        // vista previa de Conciliación más este no show (igual que el PNR).
+        const linea = {
+          _id: `noshow|${f.fecha}|${f.sc}|${f.placa}`,
+          origen: "ajuste", es_manual: true, service_center_id: f.sc,
+          fecha: f.fecha, placa: f.placa, id_ruta: "—",
+          driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}`,
+          monto: -Math.abs(Number(c.monto || 0)), es_no_pago: false, tiene_auxiliar: false,
+          km_real_meli: null, bonificacion_nombre: null, bonificacion_pct: 0,
+          tiene_bonificacion: false, monto_bonificacion: 0, motivo_no_pago: null,
+        };
+        const r = await agregarLineasConciliacion({
+          semana: semRuta, empresa: f.empresa, sc: f.sc, lineas: [linea], quien,
+          origenLinea: "noshow",
+          motivoDe: (l) => `No show del ${f.fecha} · ${f.placa} por ${money(Math.abs(l.monto))}`,
+        });
+        if (r.agregadas) {
+          await sb.from("cobros_noshow_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
+          setMsg({ ok: true, txt: `No show del ${f.fecha} · ${f.placa} agregado a la prefactura de ${f.empresa}, semana ${semRuta}. Ya se ve en la vista previa de Conciliación y en el PDF; la prefactura quedó en borrador.` });
+        } else if (r.motivo === "enviada") {
+          setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
+        } else {
+          await sb.from("cobros_noshow_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
+          setMsg({ ok: true, txt: `Ese no show ya estaba en la prefactura de ${f.empresa}, semana ${semRuta}. No se repitió.` });
+        }
       }
       await cargar();
     } catch (e) { setMsg({ ok: false, txt: "No se pudo agregar a la prefactura: " + (e.message || e) }); }
