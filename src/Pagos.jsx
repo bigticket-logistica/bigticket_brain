@@ -3718,6 +3718,89 @@ function ConciliacionTercerosMX({ usuario }) {
   };
 
   // ── Asignar placa a transportista (inserta en flota_terceros_mx) ──
+  // ── Desde la semana 49 (23-nov-2026) la empresa de cada viaje sale SOLO de
+  //    Vehículos y Personal de Certificaciones. Para las placas sin empresa se
+  //    muestra qué dice Certificaciones y qué falta, en vez de "Asignar".
+  const SEMANA_REGLA_CERT = 49;
+  const [certVeh, setCertVeh] = useState(null);   // placa normalizada -> [{empresa, estado, origen, empresaBaja}]
+  useEffect(() => {
+    if (semana < SEMANA_REGLA_CERT) return;
+    let cancel = false;
+    (async () => {
+      const { data } = await traerTodo(() => sb.from("flota_personal_terceros")
+        .select("placa, estado, origen, terceros(nombre, estado, estado_operacional)")
+        .eq("tipo", "vehiculo").order("placa"));
+      const m = {};
+      for (const r of data || []) {
+        const k = normalizarPlaca(r.placa);
+        if (!k) continue;
+        (m[k] = m[k] || []).push({
+          empresa: (r.terceros && r.terceros.nombre) || "—",
+          estado: r.estado, origen: r.origen || "",
+          empresaBaja: !!(r.terceros && (r.terceros.estado === "baja" || r.terceros.estado_operacional === "baja")),
+        });
+      }
+      if (!cancel) setCertVeh(m);
+    })().catch(e => console.error("vehiculos y personal:", e));
+    return () => { cancel = true; };
+  }, [semana]);
+
+  // ── Asignación EXCEPCIONAL del analista (desde semana 49): con comentario y
+  //    usuario, solo para la semana elegida. Manda sobre Certificaciones esa
+  //    semana y libera la retención por vehículo sin certificar.
+  const [empresasActivas, setEmpresasActivas] = useState([]);
+  const [excepciones, setExcepciones] = useState({});      // placa normalizada -> excepción vigente
+  const [excSel, setExcSel] = useState({});                // placa -> tercero_id elegido
+  const cargarExcepciones = async () => {
+    const { data } = await sb.from("asignaciones_excepcionales_mx")
+      .select("placa_n, empresa_nombre, motivo, usuario, creado_at")
+      .eq("semana", semana).is("anulado_at", null).order("creado_at", { ascending: false });
+    const m = {};
+    for (const r of data || []) if (!m[r.placa_n]) m[r.placa_n] = r;
+    setExcepciones(m);
+  };
+  useEffect(() => {
+    if (semana < SEMANA_REGLA_CERT) return;
+    (async () => {
+      const { data } = await traerTodo(() => sb.from("terceros").select("id, nombre, estado, estado_operacional").order("nombre"));
+      setEmpresasActivas((data || []).filter(r => r.estado !== "baja" && r.estado_operacional !== "baja"));
+      await cargarExcepciones();
+    })().catch(e => console.error("empresas / excepciones:", e));
+  }, [semana]);
+  const asignarExcepcion = async (placa) => {
+    const terceroId = excSel[placa];
+    if (!terceroId) return alert("Elige la empresa para la placa " + placa);
+    const emp = (empresasActivas.find(e => e.id === terceroId) || {}).nombre || "";
+    const quien = (usuario && usuario.email) || window.__PERFIL_EMAIL || (usuario && usuario.nombre) || "";
+    if (!quien) return alert("No se pudo identificar tu usuario. Vuelve a iniciar sesión.");
+    const motivo = window.prompt(`Asignar ${placa} a ${emp} solo para la semana ${semana}.\n\n¿Por qué la asignas? (obligatorio, queda registrado con tu usuario)`);
+    if (motivo === null) return;
+    if (!motivo.trim()) return alert("El comentario es obligatorio.");
+    setAsignando(placa);
+    const { error } = await sb.rpc("fn_asignar_placa_excepcion", {
+      p_placa: placa, p_semana: semana, p_tercero_id: terceroId, p_motivo: motivo.trim(), p_usuario: quien,
+    });
+    setAsignando(null);
+    if (error) { setMsg({ ok: false, txt: "No se pudo asignar: " + error.message }); return; }
+    setMsg({ ok: true, txt: `${placa} asignada a ${emp} solo para la semana ${semana}. Recalcula los días de esta semana para que el pago lo tome.` });
+    await cargarExcepciones();
+  };
+  // Por qué una placa no tiene empresa, según Certificaciones
+  const motivoSinEmpresa = (placa) => {
+    const ex = excepciones[normalizarPlaca(placa)];
+    if (ex) return { txt: `Asignada como excepción a ${ex.empresa_nombre} por ${ex.usuario}: «${ex.motivo}». Recalcula los días de esta semana si todavía no se paga.`, color: "#6d28d9" };
+    if (!certVeh) return { txt: "Consultando Certificaciones…", color: "#64748b" };
+    const filas = certVeh[normalizarPlaca(placa)] || [];
+    if (!filas.length) return { txt: "No existe en Certificaciones: su empresa debe darla de alta y certificarla.", color: "#b91c1c" };
+    const activas = filas.filter(f => f.estado === "activo");
+    const certificadas = activas.filter(f => f.origen !== "seed_flota_semanal");
+    const empresaOk = certificadas.filter(f => !f.empresaBaja);
+    if (empresaOk.length) return { txt: `Certificada en ${empresaOk[0].empresa}: recalcula los días de esta semana para que tome la empresa.`, color: "#166534" };
+    if (certificadas.length) return { txt: `Certificada en ${certificadas[0].empresa}, pero esa empresa está dada de baja.`, color: "#b45309" };
+    if (activas.length) return { txt: `Activa en ${activas[0].empresa} solo por el inventario antiguo: falta certificarla.`, color: "#b45309" };
+    return { txt: `Dada de baja en ${filas.map(f => f.empresa).filter((v, i, a) => a.indexOf(v) === i).join(", ")}: si sigue operando, hay que reactivarla o darla de alta en la empresa con la que opera.`, color: "#b91c1c" };
+  };
+
   const asignarPlaca = async (placa, filasPlaca) => {
     const eleccion = asignacionSel[placa];
     if (!eleccion) return alert("Elegí un transportista para la placa " + placa);
@@ -6327,7 +6410,11 @@ function ConciliacionTercerosMX({ usuario }) {
                   {det && esSinEmpresa && (
                     <>
                       <div style={{ fontSize: 12, color: "#7c2d12", marginBottom: 10 }}>
-                        Asigná cada placa a un transportista: se insertará en el inventario de flota de la <strong>semana {semana}</strong>. Si no existe, crealo (queda en la base de Prefacturas → Transportistas).
+                        {semana >= SEMANA_REGLA_CERT ? (
+                          <>Desde la semana {SEMANA_REGLA_CERT}, <strong>solo se pagan placas certificadas</strong> en Vehículos y Personal, a la empresa que las tiene. Estas placas no tienen una certificación activa: sus viajes quedan retenidos hasta que Certificaciones las regularice. Abajo, qué dice Certificaciones de cada una. Si hace falta pagar antes, puedes <strong>asignarla como excepción</strong>: vale solo para esta semana y queda registrada con tu usuario y tu comentario.</>
+                        ) : (
+                          <>Asigna cada placa a un transportista: se insertará en el inventario de flota de la <strong>semana {semana}</strong>. Si no existe, créalo (queda en la base de Prefacturas → Transportistas).</>
+                        )}
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                         {Object.entries(porPlaca).map(([placa, filas]) => {
@@ -6340,6 +6427,23 @@ function ConciliacionTercerosMX({ usuario }) {
                               <div style={{ fontSize: 11, color: "#64748b", flex: "1 1 200px" }}>
                                 {filas.length} viaje{filas.length !== 1 ? "s" : ""} · SC {scs.join(", ") || "—"} · Neto {fmtMon(neto)} · {[...new Set(filas.map(f => f.driver_name).filter(Boolean))].slice(0, 2).join(", ")}
                               </div>
+                              {semana >= SEMANA_REGLA_CERT ? (() => {
+                                const mo = motivoSinEmpresa(placa);
+                                return (<>
+                                  <div style={{ flex: "1 1 100%", fontSize: 12, fontWeight: 600, color: mo.color }}>{mo.txt}</div>
+                                  <select value={excSel[placa] || ""} onClick={e => e.stopPropagation()}
+                                    onChange={e => setExcSel(prev => ({ ...prev, [placa]: e.target.value }))}
+                                    style={{ padding: "6px 8px", border: "1px solid #e4e7ec", borderRadius: 6, fontSize: 12, minWidth: 220 }}>
+                                    <option value="">— Empresa (excepción de esta semana) —</option>
+                                    {empresasActivas.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+                                  </select>
+                                  <button onClick={(e) => { e.stopPropagation(); asignarExcepcion(placa); }} disabled={asignando === placa}
+                                    title="Asigna la placa a esa empresa solo por esta semana, con comentario obligatorio y tu usuario"
+                                    style={{ padding: "6px 14px", background: "#6d28d9", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: asignando === placa ? 0.6 : 1 }}>
+                                    {asignando === placa ? "Asignando..." : "Asignar como excepción"}
+                                  </button>
+                                </>);
+                              })() : (<>
                               <select value={asignacionSel[placa] || ""} onClick={e => e.stopPropagation()}
                                 onChange={e => setAsignacionSel(prev => ({ ...prev, [placa]: e.target.value }))}
                                 style={{ padding: "6px 8px", border: "1px solid #e4e7ec", borderRadius: 6, fontSize: 12, minWidth: 220 }}>
@@ -6351,6 +6455,7 @@ function ConciliacionTercerosMX({ usuario }) {
                                 style={{ padding: "6px 14px", background: "#FF6600", color: "#fff", border: "none", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: asignando === placa ? 0.6 : 1 }}>
                                 {asignando === placa ? "Asignando..." : "Asignar"}
                               </button>
+                              </>)}
                             </div>
                           );
                         })}
