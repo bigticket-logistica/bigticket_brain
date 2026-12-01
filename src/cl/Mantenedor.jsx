@@ -237,7 +237,7 @@ function Vehiculos({ quien, usuario }) {
     <div>
       <div className="mt-card">
         <div className="mt-tit">Vehículos · maestro único</div>
-        <div className="mt-sub">Una sola ficha por patente que alimenta el Maestro (Vehículos BT y operación), Cuidado de Activo y el portal de terceros. Status distinto de ACTIVO = sale de agendas, auditorías, tareas y combustible (conserva su historial). {puede ? "Puedes editar." : "Solo lectura: editan Cuidado de Activo y superadmin."}</div>
+        <div className="mt-sub">Al cambiar la dirección de estacionamiento o el site, Google Maps calcula solo los km en auto hasta el site (si escribes los km a mano, mandan los tuyos). Una sola ficha por patente que alimenta el Maestro (Vehículos BT y operación), Cuidado de Activo y el portal de terceros. Status distinto de ACTIVO = sale de agendas, auditorías, tareas y combustible (conserva su historial). {puede ? "Puedes editar." : "Solo lectura: editan Cuidado de Activo y superadmin."}</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <input className="mt-in" style={{ minWidth: 260 }} placeholder="Patente, empresa, marca, CECO o dirección" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
           <select className="mt-in" value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}><option value="ACTIVO">Activos</option><option value="OTROS">Inactivos, vendidos…</option><option value="TODOS">Todos</option></select>
@@ -276,6 +276,13 @@ function Vehiculos({ quien, usuario }) {
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{cs.map(([k, lbl, t]) => campo(k, lbl, t))}</div>
             </div>
           ))}
+          {!ed.nuevo && <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, margin: "2px 0 6px" }}>
+            {ed.orig.km_calc_pendiente ? <span style={{ color: NAVY }}>Google Maps está calculando los km…</span>
+              : ed.orig.km_calc_error ? <span style={{ color: ROJO }}>⚠ Google Maps no pudo calcular: {ed.orig.km_calc_error}. Corrige la dirección o escribe los km a mano.</span>
+              : ed.orig.km_fuente === "calculado" ? <span style={{ color: VERDE }}>✓ Km calculados con Google Maps (en auto, solo ida){ed.orig.km_calc_at ? ` · ${new Date(ed.orig.km_calc_at).toLocaleDateString("es-CL")}` : ""}</span>
+              : ed.orig.km_fuente ? <span style={{ color: "#64748b" }}>Km de origen: {ed.orig.km_fuente}</span> : null}
+            {puede && ed.orig.direccion_estacionamiento && ed.orig.site && !ed.orig.km_calc_pendiente && <button className="mt-btn" onClick={async () => { try { setMsg(await rpc("fn_ca_km_recalcular", { p_patente: ed.orig.patente, p_por: quien })); setEd(null); await cargar(); } catch (e) { setMsg(e.message); } }}>Recalcular con Google Maps</button>}
+          </div>}
           {ed.datos.km_domicilio_site !== null && ed.datos.km_domicilio_site !== undefined && ed.datos.km_domicilio_site !== "" && <div style={{ fontSize: 11.5, color: "#64748b" }}>Para combustible se usa ida y vuelta: {(Number(String(ed.datos.km_domicilio_site).replace(",", ".")) * 2).toFixed(1)} km por día con ruta.</div>}
           {!ed.nuevo && puede && (String(ed.datos.km_domicilio_site ?? "") !== String(ed.orig.km_domicilio_site ?? "") || String(ed.datos.direccion_estacionamiento ?? "") !== String(ed.orig.direccion_estacionamiento ?? "")) && (
             <label className="mt-lbl" style={{ maxWidth: 260, marginTop: 6, color: NAVY }}>El cambio de dirección o km rige desde
@@ -300,7 +307,10 @@ function Vehiculos({ quien, usuario }) {
               <td>{[x.marca, x.modelo, x.anio].filter(Boolean).join(" · ") || "—"}</td>
               <td style={{ color: (x.estado || "ACTIVO").toUpperCase() === "ACTIVO" ? VERDE : ROJO, fontWeight: 700 }}>{x.estado || "ACTIVO"}</td>
               <td style={{ maxWidth: 260 }}>{x.direccion_estacionamiento || <span style={{ color: AMBAR }}>sin dirección</span>}</td>
-              <td>{x.km_domicilio_site ?? <span style={{ color: AMBAR }}>—</span>}</td>
+              <td>{x.km_calc_pendiente ? <span style={{ color: NAVY }} title="Google Maps está calculando">calculando…</span>
+                : x.km_calc_error ? <span style={{ color: ROJO }} title={x.km_calc_error}>⚠ {x.km_domicilio_site ?? "error"}</span>
+                : x.km_domicilio_site ?? <span style={{ color: AMBAR }}>—</span>}
+                {x.km_fuente && !x.km_calc_pendiente && <div style={{ fontSize: 10, color: "#64748b" }}>{x.km_fuente === "calculado" ? "Google Maps" : x.km_fuente}</div>}</td>
               <td><button className="mt-btn" onClick={() => abrir(x)}>{puede ? "Editar" : "Ver"}</button></td>
             </tr>))}</tbody>
         </table>
