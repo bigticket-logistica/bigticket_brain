@@ -3491,9 +3491,27 @@ function ConciliacionTercerosMX({ usuario }) {
 
   const filasDeSC = (empresa, sc) => (detalles[empresa] || []).filter(d => (d.service_center_id || "SIN SC") === sc);
 
+  // Código oficial de un cobro (PNR o no show) en una línea de prefactura
+  const codigoCobroDe = (linea) => {
+    const id = String((linea && linea._id) || "");
+    if (id.startsWith("noshow|") || id.startsWith("pnr|")) return id;
+    if (linea && linea.origen === "pnr" && linea.pnr_case_id) return `pnr|${linea.pnr_case_id}`;
+    return null;
+  };
+
   const eliminarLinea = async (empresa, sc, linea) => {
     const motivo = window.prompt(`Motivo para eliminar esta línea (${linea.placa || ""} · ${fmtFechaDDMM(linea.fecha)} · ruta ${linea.id_ruta || "—"} · ${fmtMon(linea.monto)}):`, "");
     if (motivo === null) return;
+    const codCobro = codigoCobroDe(linea);
+    let accionCobro = null;
+    if (codCobro) {
+      if (!motivo.trim()) { alert("Para un cobro el motivo es obligatorio."); return; }
+      accionCobro = window.confirm(
+        `Esta línea es un cobro (${codCobro.startsWith("pnr|") ? "PNR" : "no show"}).\n\n` +
+        `ACEPTAR = ELIMINAR el cobro: no se cobra y queda como Eliminado en Cobros (se puede restaurar).\n` +
+        `CANCELAR = solo QUITARLO de esta prefactura: vuelve a Cobros como publicado, para agregarlo en otro SC.`
+      ) ? "eliminar" : "quitar";
+    }
     const clave = claveCierre(empresa, sc); setGuardandoEdit(clave);
     try {
       const id = lineaId(linea);
@@ -3501,19 +3519,63 @@ function ConciliacionTercerosMX({ usuario }) {
       const filasSC = todas.filter(d => (d.service_center_id || "SIN SC") === sc);
       await guardarBorradorSC(empresa, sc, filasSC, cobrosDe(empresa, sc));
       await auditarAjuste(empresa, sc, "eliminar", linea.origen || "motor", linea, motivo.trim());
-      // Los cobros de PNR viven también en cobros_pnr_mx. Si la línea se borra
-      // desde acá y no se libera el caso, la pestaña PNR lo deja marcado como
-      // cobrado para siempre y ya no se puede volver a cobrar.
-      let liberado = false;
-      if (linea.origen === "pnr" && linea.pnr_case_id) {
-        const { error: eLib } = await sb.from("cobros_pnr_mx").delete().eq("pnr_id", String(linea.pnr_case_id));
-        if (eLib) throw eLib;
-        liberado = true;
+      // Cobros (PNR y no show): la pestaña Cobros debe decir lo mismo que esta
+      // prefactura. Se le avisa al cobro con la función central de la base.
+      let avisoCobro = "";
+      if (codCobro) {
+        const { data: rc, error: eC } = await sb.rpc("fn_cobro_marcar", {
+          p_codigo: codCobro, p_accion: accionCobro, p_motivo: motivo.trim(),
+          p_usuario: (usuario && (usuario.email || usuario.nombre)) || window.__PERFIL_EMAIL || "Brain",
+          p_sc: sc, p_semana: semana,
+        });
+        if (eC) throw eC;
+        avisoCobro = accionCobro === "eliminar"
+          ? ` El cobro queda ELIMINADO en Cobros (se puede restaurar desde ahí).`
+          : ` El cobro vuelve a Cobros como publicado, listo para agregarlo en otro SC.`;
+        if (rc && rc.ok === false && rc.motivo === "sin_cambios") avisoCobro += " (No encontré el cobro en Cobros: revisa la pestaña.)";
       }
       setDetalles(prev => ({ ...prev, [empresa]: todas }));
       await cargarResumen(semana);
-      setMsg({ ok: true, txt: `Línea eliminada de ${empresa} · ${sc}.` + (liberado ? ` El PNR ${linea.pnr_case_id} vuelve a quedar pendiente en la pestaña PNR.` : "") });
+      setMsg({ ok: true, txt: `Línea eliminada de ${empresa} · ${sc}.` + avisoCobro });
     } catch (e) { console.error("eliminar línea:", e); setMsg({ ok: false, txt: "Error eliminando línea: " + (e.message || e) }); }
+    setGuardandoEdit(null);
+  };
+
+  // Mover un cobro (PNR o no show) a otro SC del mismo tercero, en la misma
+  // semana. Sale de una prefactura y entra en la otra: nunca queda en dos.
+  const moverCobroSC = async (empresa, sc, linea) => {
+    const cod = codigoCobroDe(linea);
+    if (!cod) return;
+    const scs = [...new Set((detalles[empresa] || []).map(d => d.service_center_id || "SIN SC"))].filter(s => s !== sc && s !== "SIN SC").sort();
+    if (!scs.length) { alert(`${empresa} no tiene operación en otro SC esta semana.`); return; }
+    const resp = window.prompt(`Mover este cobro de ${sc} a otro SC de ${empresa}.\n\nEscribe el SC de destino:\n${scs.join(", ")}`, scs[0]);
+    if (resp === null) return;
+    const destino = String(resp).trim().toUpperCase();
+    if (!scs.includes(destino)) { alert(`${destino} no es un SC con operación de ${empresa} esta semana.`); return; }
+    const { data: dest } = await sb.from("conciliaciones_terceros").select("estado")
+      .eq("empresa_nombre", empresa).eq("service_center", destino).eq("semana", semana).maybeSingle();
+    if (dest && ["enviada", "pagada"].includes(String(dest.estado || "").toLowerCase())) {
+      alert(`La prefactura de ${empresa} en ${destino} ya se envió. No se puede mover el cobro ahí.`); return;
+    }
+    const clave = claveCierre(empresa, sc); setGuardandoEdit(clave);
+    try {
+      const id = lineaId(linea);
+      const nota = "";
+      const movida = { ...linea, service_center_id: destino, movido_de_sc: sc, movido_at: new Date().toISOString(),
+                       driver_name: `${linea.driver_name || ""}${String(linea.driver_name || "").includes("movido desde") ? "" : ` · movido desde ${sc}`}${nota}` };
+      const todas = (detalles[empresa] || []).map(d => lineaId(d) === id ? movida : d);
+      await guardarBorradorSC(empresa, sc, todas.filter(d => (d.service_center_id || "SIN SC") === sc), cobrosDe(empresa, sc));
+      await guardarBorradorSC(empresa, destino, todas.filter(d => (d.service_center_id || "SIN SC") === destino), cobrosDe(empresa, destino));
+      await auditarAjuste(empresa, sc, "mover_sc", linea.origen || "ajuste", { ...linea, sc_destino: destino }, `Movido a ${destino}`);
+      await sb.rpc("fn_cobro_marcar", {
+        p_codigo: cod, p_accion: "mover", p_motivo: `De ${sc} a ${destino}`,
+        p_usuario: (usuario && (usuario.email || usuario.nombre)) || window.__PERFIL_EMAIL || "Brain",
+        p_sc: destino, p_semana: semana,
+      });
+      setDetalles(prev => ({ ...prev, [empresa]: todas }));
+      await cargarResumen(semana);
+      setMsg({ ok: true, txt: `Cobro movido de ${sc} a ${destino} en ${empresa}. Las dos prefacturas quedaron recalculadas.` });
+    } catch (e) { console.error("mover cobro:", e); setMsg({ ok: false, txt: "Error moviendo el cobro: " + (e.message || e) }); }
     setGuardandoEdit(null);
   };
 
@@ -5489,7 +5551,7 @@ function ConciliacionTercerosMX({ usuario }) {
               <td style={{ padding: "5px 8px", textAlign: "center" }}>{fmtFactor(d.factor_ns)}</td>
               <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}>{(d.tiene_bonificacion || Number(d.monto_bonificacion || 0) > 0) ? <span style={{ color: "#16a34a", fontWeight: 600 }}>{"+" + fmtMon(d.monto_bonificacion)}</span> : <span style={{ color: "#cbd5e1" }}>—</span>}</td>
               <td style={{ padding: "5px 8px", textAlign: "right", fontWeight: 700, color: d._saldo ? "#9a3412" : (d.es_no_pago ? "#dc2626" : "#1a1a1a") }} title={d._editado ? `Editado: ${fmtMon(d.monto_original)} → ${fmtMon(d.monto)}${d.motivo_edicion ? " · " + d.motivo_edicion : ""}` : undefined}>{d.es_no_pago ? "$ -" : fmtMon(d.monto)}{d._editado ? " ✏️" : ""}</td>
-              {opts.editable && (d._saldo ? <td style={{ padding: "5px 8px" }} /> : <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}><button onClick={(e) => { e.stopPropagation(); editarMontoLinea(opts.empresa, opts.sc, d); }} title="Editar monto de este viaje" style={{ background: "#dbeafe", color: "#1d4ed8", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer", marginRight: 4 }}>✏️</button><button onClick={(e) => { e.stopPropagation(); setTraslado({ empresa: opts.empresa, sc: opts.sc, linea: d, destino: "" }); }} title="Trasladar este viaje a otra empresa" style={{ background: "#ffe4e6", color: "#9f1239", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer", marginRight: 4 }}>⇄</button><button onClick={(e) => { e.stopPropagation(); eliminarLinea(opts.empresa, opts.sc, d); }} title="Eliminar línea" style={{ background: "#fee2e2", color: "#b91c1c", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>🗑</button></td>)}
+              {opts.editable && (d._saldo ? <td style={{ padding: "5px 8px" }} /> : <td style={{ padding: "5px 8px", textAlign: "center", whiteSpace: "nowrap" }}><button onClick={(e) => { e.stopPropagation(); editarMontoLinea(opts.empresa, opts.sc, d); }} title="Editar monto de este viaje" style={{ background: "#dbeafe", color: "#1d4ed8", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer", marginRight: 4 }}>✏️</button><button onClick={(e) => { e.stopPropagation(); setTraslado({ empresa: opts.empresa, sc: opts.sc, linea: d, destino: "" }); }} title="Trasladar este viaje a otra empresa" style={{ background: "#ffe4e6", color: "#9f1239", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer", marginRight: 4 }}>⇄</button>{codigoCobroDe(d) && <button onClick={(e) => { e.stopPropagation(); moverCobroSC(opts.empresa, opts.sc, d); }} title="Mover este cobro a otro SC del mismo tercero" style={{ background: "#ede9fe", color: "#6d28d9", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 11, fontWeight: 800, cursor: "pointer", marginRight: 4 }}>SC</button>}<button onClick={(e) => { e.stopPropagation(); eliminarLinea(opts.empresa, opts.sc, d); }} title="Eliminar línea" style={{ background: "#fee2e2", color: "#b91c1c", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>🗑</button></td>)}
             </tr>
           ))}
         </tbody>

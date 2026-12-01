@@ -140,6 +140,14 @@ async function agregarLineasConciliacion({ semana, empresa, sc, lineas, quien, o
   const yaEstan = new Set(actuales.map(lineaId));
   const nuevas = lineas.filter(l => !yaEstan.has(l._id));
   if (!nuevas.length) return { agregadas: 0, motivo: "ya_estaba" };
+  // Un cobro vive en UNA sola prefactura: si ya está en otra, no se agrega.
+  for (const l of nuevas) {
+    const { data: otras } = await sb.from("conciliaciones_terceros")
+      .select("empresa_nombre, service_center, semana")
+      .filter("detalle", "cs", JSON.stringify([{ _id: l._id }]));
+    const otra = (otras || []).find(o => !(o.empresa_nombre === empresa && o.service_center === sc && Number(o.semana) === Number(semana)));
+    if (otra) return { agregadas: 0, motivo: "en_otra", donde: `${otra.service_center} · semana ${otra.semana}` };
+  }
 
   const filasSC = actuales.concat(nuevas);
   const { inicio } = rangoSemana(semana);
@@ -698,19 +706,53 @@ function ModuloNoShow({ usuario }) {
   };
 
   // ── Agregar a la prefactura (siempre manual) ──
-  const agregarPrefactura = async (f) => {
+  // SC donde la empresa tuvo operación esa semana (vista previa + prefacturas)
+  const scsDeEmpresa = async (empresa, semana) => {
+    const s = new Set();
+    try {
+      const { data } = await sb.rpc("get_conciliacion_terceros_detalle", { p_semana: semana, p_empresa: empresa, p_sc: null });
+      for (const d of data || []) if (d.service_center_id) s.add(d.service_center_id);
+    } catch (e) { console.error("SC de la empresa:", e); }
+    const { data: conc } = await sb.from("conciliaciones_terceros").select("service_center").eq("empresa_nombre", empresa).eq("semana", semana);
+    for (const c of conc || []) if (c.service_center) s.add(c.service_center);
+    return [...s].sort();
+  };
+  const agregarEnOtroSC = async (f) => {
+    const semRuta = semanaBrainDe(f.fecha);
+    const scs = await scsDeEmpresa(f.empresa, semRuta);
+    if (!scs.length) { setMsg({ ok: false, txt: `${f.empresa} no tiene operación en la semana ${semRuta}.` }); return; }
+    const resp = window.prompt(`¿En qué SC cobrar el no show del ${f.fecha} · ${f.placa}?\n\nCorresponde a ${f.sc}. SC de ${f.empresa} con operación en la semana ${semRuta}:\n${scs.join(", ")}`, scs.includes(f.sc) ? f.sc : scs[0]);
+    if (resp === null) return;
+    const sc = String(resp).trim().toUpperCase();
+    if (!scs.includes(sc)) { setMsg({ ok: false, txt: `${sc} no es un SC con operación de ${f.empresa} en la semana ${semRuta}.` }); return; }
+    await agregarPrefactura(f, sc);
+  };
+  const restaurarNoShow = async (f) => {
+    const motivo = window.prompt(`Restaurar el no show del ${f.fecha} · ${f.placa}: vuelve a estar publicado, listo para agregarlo a una prefactura.\n\nMotivo (opcional):`, "");
+    if (motivo === null) return;
+    setGuardando(clave(f)); setMsg(null);
+    const { data: r, error } = await sb.rpc("fn_cobro_marcar", { p_codigo: codigo(f), p_accion: "restaurar", p_motivo: motivo, p_usuario: quien, p_sc: null, p_semana: null });
+    setGuardando(null);
+    if (error || (r && r.ok === false)) { setMsg({ ok: false, txt: "No se pudo restaurar: " + ((error && error.message) || (r && r.motivo) || "error") }); return; }
+    setMsg({ ok: true, txt: `No show del ${f.fecha} · ${f.placa} restaurado. Ya puedes agregarlo a la prefactura del SC que corresponda.` });
+    await cargar();
+  };
+
+  const agregarPrefactura = async (f, scElegido) => {
     const c = cobros[clave(f)];
     if (!c) return;
+    const scDest = scElegido || f.sc;
+    const notaSC = scDest !== f.sc ? ` · corresponde a ${f.sc}, cobrado en ${scDest}` : "";
     setGuardando(clave(f)); setMsg(null);
     try {
       const semRuta = semanaBrainDe(f.fecha);
       const { data: res, error } = await sb.rpc("fn_agregar_cobro_prefactura", {
-        p_semana: semRuta, p_empresa: f.empresa, p_sc: f.sc,
+        p_semana: semRuta, p_empresa: f.empresa, p_sc: scDest,
         p_linea: {
           _id: codigo(f),
-          origen: "ajuste", es_manual: true, service_center_id: f.sc,
+          origen: "ajuste", es_manual: true, service_center_id: scDest,
           fecha: f.fecha, placa: f.placa, id_ruta: "—",
-          driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}`,
+          driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}${notaSC}`,
           monto: -Math.abs(Number(c.monto || 0)), es_no_pago: false, tiene_auxiliar: false,
           km_real_meli: null, bonificacion_nombre: null, bonificacion_pct: 0,
           tiene_bonificacion: false, monto_bonificacion: 0, motivo_no_pago: null,
@@ -722,20 +764,22 @@ function ModuloNoShow({ usuario }) {
         setMsg({ ok: true, txt: `No show del ${f.fecha} · ${f.placa} agregado a la prefactura de ${f.empresa}, semana ${semRuta}. En el portal se sigue viendo una sola vez, en su día.` });
       } else if (res?.motivo === "enviada") {
         setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
+      } else if (res?.motivo === "en_otra") {
+        setMsg({ ok: false, txt: `Ese no show ya está en la prefactura de ${res.empresa} · ${res.sc} · semana ${res.semana}. Para cambiarlo de SC, usa el botón SC en Conciliación.` });
       } else {
         // La prefactura todavía está "Sin generar": se crea en borrador con la
         // vista previa de Conciliación más este no show (igual que el PNR).
         const linea = {
           _id: codigo(f),
-          origen: "ajuste", es_manual: true, service_center_id: f.sc,
+          origen: "ajuste", es_manual: true, service_center_id: scDest,
           fecha: f.fecha, placa: f.placa, id_ruta: "—",
-          driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}`,
+          driver_name: `No show · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}${notaSC}`,
           monto: -Math.abs(Number(c.monto || 0)), es_no_pago: false, tiene_auxiliar: false,
           km_real_meli: null, bonificacion_nombre: null, bonificacion_pct: 0,
           tiene_bonificacion: false, monto_bonificacion: 0, motivo_no_pago: null,
         };
         const r = await agregarLineasConciliacion({
-          semana: semRuta, empresa: f.empresa, sc: f.sc, lineas: [linea], quien,
+          semana: semRuta, empresa: f.empresa, sc: scDest, lineas: [linea], quien,
           origenLinea: "noshow",
           motivoDe: (l) => `No show del ${f.fecha} · ${f.placa} por ${money(Math.abs(l.monto))}`,
         });
@@ -744,6 +788,8 @@ function ModuloNoShow({ usuario }) {
           setMsg({ ok: true, txt: `No show del ${f.fecha} · ${f.placa} agregado a la prefactura de ${f.empresa}, semana ${semRuta}. Ya se ve en la vista previa de Conciliación y en el PDF; la prefactura quedó en borrador.` });
         } else if (r.motivo === "enviada") {
           setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
+        } else if (r.motivo === "en_otra") {
+          setMsg({ ok: false, txt: `Ese no show ya está en otra prefactura (${r.donde}). Para cambiarlo de SC, usa el botón SC en Conciliación.` });
         } else {
           await sb.from("cobros_noshow_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
           setMsg({ ok: true, txt: `Ese no show ya estaba en la prefactura de ${f.empresa}, semana ${semRuta}. No se repitió.` });
@@ -986,6 +1032,17 @@ function ModuloNoShow({ usuario }) {
                           {e === "en_portal" && (
                             <button onClick={() => agregarPrefactura(f)} disabled={ocupado} style={btn("#1d4ed8", "#eff6ff")}>
                               {ocupado ? "…" : "Agregar a prefactura"}
+                            </button>
+                          )}
+                          {e === "en_portal" && (
+                            <button onClick={() => agregarEnOtroSC(f)} disabled={ocupado} style={btn("#6d28d9", "#f5f3ff")}
+                              title="Agregarlo a la prefactura de otro SC donde la empresa tuvo operación">
+                              Agregar en otro SC
+                            </button>
+                          )}
+                          {e === "eliminado" && (
+                            <button onClick={() => restaurarNoShow(f)} disabled={ocupado} style={btn("#166534", "#f0fdf4")}>
+                              {ocupado ? "…" : "Restaurar"}
                             </button>
                           )}
                           {(e === "en_portal" || e === "en_prefactura") && (
@@ -1636,6 +1693,17 @@ function ModuloPnr({ usuario }) {
     await cargar(semana, true);
   };
 
+  const restaurarPnr = async (f) => {
+    const motivo = window.prompt(`Restaurar el PNR ${f.case_id}: vuelve a estar publicado, listo para agregarlo a una prefactura.\n\nMotivo (opcional):`, "");
+    if (motivo === null) return;
+    setGuardando(f.case_id); setMsg(null);
+    const { data: r, error } = await sb.rpc("fn_cobro_marcar", { p_codigo: `pnr|${f.case_id}`, p_accion: "restaurar", p_motivo: motivo, p_usuario: quien, p_sc: null, p_semana: null });
+    setGuardando(null);
+    if (error || (r && r.ok === false)) { setMsg({ ok: false, txt: "No se pudo restaurar: " + ((error && error.message) || (r && r.motivo) || "error") + ". Solo se restauran los eliminados por un analista, no los que anuló MELI." }); return; }
+    setMsg({ ok: true, txt: `PNR ${f.case_id} restaurado. Ya puedes agregarlo a la prefactura del SC que corresponda.` });
+    await cargar(semana, true);
+  };
+
   const agregar = async (f) => {
     const porQue = bloqueo(f);
     if (porQue) {
@@ -2014,6 +2082,8 @@ function ModuloPnr({ usuario }) {
                         </span>
                         <span style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                           {e === "en_portal" && btn(guardando === f.case_id ? "…" : "Agregar a prefactura", "#1d4ed8", () => agregar(f), !!guardando)}
+                          {e === "en_portal" && btn("En otro SC", "#6d28d9", () => agregarForzando(f), !!guardando)}
+                          {e === "anulado" && String(an?.anulado_motivo || "").startsWith("Eliminado") && btn(guardando === f.case_id ? "…" : "Restaurar", "#166534", () => restaurarPnr(f), !!guardando)}
                           {(e === "en_portal" || e === "en_prefactura") && btn("Eliminar", "#b91c1c", () => eliminar(f), !!guardando)}
                           {e === "pendiente" && btn(guardando === f.case_id ? "…" : "Publicar a mano", "#b45309", () => publicarUno(f), !!guardando || !!bq)}
                         </span>
