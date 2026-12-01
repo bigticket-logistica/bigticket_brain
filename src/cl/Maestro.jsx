@@ -1852,12 +1852,10 @@ function ModuloMaestroCL({ usuario } = {}) {
                // Un reemplazo en el CECO ese día manda sobre todo (también sobre la patente)
                const rem = reemplazoDe(z?.cecos_admin, r.fecha);
                if (rem) return { supervisor: rem.supervisor_maestro, supervisor_fuente: "reemplazo", reemplazo_motivo: rem.motivo };
-               // Regla de Adriana (01-12-2026): el supervisor SIEMPRE es el del CECO desde donde sale la camioneta ese día
-               // (también los lunes de colecta: si una de SRM2 recolecta en SRM1, ese día es de SRM1). El supervisor
-               // asignado a la patente queda solo como respaldo, para una ruta sin CECO.
                const deCeco = (z?.cecos_admin && supCeco[z.cecos_admin]) || null;
                const dePatente = vehSup[normPatente(r.patente)]?.supervisor || null;
-               return { supervisor: deCeco || dePatente, supervisor_fuente: deCeco ? "ceco" : dePatente ? "patente" : null };
+               if (r.tipo === "colecta") return { supervisor: deCeco || dePatente, supervisor_fuente: deCeco ? "ceco" : dePatente ? "patente" : null };
+               return { supervisor: dePatente || deCeco, supervisor_fuente: dePatente ? "patente" : deCeco ? "ceco" : null };
              })(),
              vehiculo_meli: vehMap[String(r.id_viaje)] || null,
              empresa: certPat[normPatente(r.patente)]?.tercero || null,
@@ -2148,7 +2146,7 @@ function ModuloMaestroCL({ usuario } = {}) {
   // Cliente del maestro: MELI (todas las pestañas de siempre) o CANON (DispatchTrack)
   const CLIENTES = [
     { id: "meli",  label: "MELI",  sub: "Jornada consolidada desde MELI · reemplaza la carga manual del Excel · Solo operación MELI (ML_* · SRM1–SRM4)" },
-    { id: "canon", label: "CANON", sub: "Canon · DispatchTrack · una línea por guía · reemplaza el maestro manual de los supervisores (C_RM · C_VIÑA)" },
+    { id: "canon", label: "OPERADOR LOGÍSTICO", sub: "Operador logístico · DispatchTrack (Canon, Hypnos y otros clientes) · una línea por guía · reemplaza el maestro manual de los supervisores" },
   ];
   const elegirCliente = (c) => { setCliente(c); setTab(c === "canon" ? "canon" : "jornada"); };
 

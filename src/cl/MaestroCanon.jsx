@@ -345,7 +345,7 @@ export default function MaestroCanon({ fecha, api, apiSuave, descargarCSV, empre
     if (!fecha) return;
     const fallos = [];
     const d = await leerMaestroCanon(apiSuave, `fecha=eq.${fecha}`, fallos);
-    if (d === null) { setError("No se pudo leer el maestro de Canon" + (fallos.length ? ": " + fallos.join(" | ") : "") + ". ¿Falta correr la migración 80?"); setFilas([]); return; }
+    if (d === null) { setError("No se pudo leer el maestro del operador logístico" + (fallos.length ? ": " + fallos.join(" | ") : "") + ". ¿Falta correr la migración 80?"); setFilas([]); return; }
     setError(""); setFilas(d);
     // Empresa de cada patente del día (Certronic y, si falta, el Excel de Certificación)
     if (empresasDePatentes) {
@@ -355,7 +355,7 @@ export default function MaestroCanon({ fecha, api, apiSuave, descargarCSV, empre
   };
   useEffect(() => { setFilas(null); cargar(); const t = setInterval(cargar, 5 * 60 * 1000); return () => clearInterval(t); }, [fecha]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (filas === null) return <div style={{ padding: 20, color: "#64748b", fontSize: 13 }}>Cargando el maestro de Canon…</div>;
+  if (filas === null) return <div style={{ padding: 20, color: "#64748b", fontSize: 13 }}>Cargando el maestro del operador logístico…</div>;
 
   const hoy = hoyCL();
   const conAlertas = filas.map((r) => ({ ...r, _alertas: alertasCanon(r, hoy) }));
@@ -424,7 +424,7 @@ export default function MaestroCanon({ fecha, api, apiSuave, descargarCSV, empre
   return (
     <div>
       <div style={{ background: "#fff", border: "1px solid #e6e9ef", borderRadius: 10, padding: "12px 16px", marginBottom: 12 }}>
-        <div style={{ fontSize: 13, fontWeight: 800, color: NAVY }}>Maestro de Canon · {fecha} · DispatchTrack</div>
+        <div style={{ fontSize: 13, fontWeight: 800, color: NAVY }}>Maestro de Operador Logístico · {fecha} · DispatchTrack</div>
         <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.6, marginTop: 3, maxWidth: 980 }}>
           Una línea por guía, con las columnas del maestro manual. <strong>Cargados, entregados y devueltos son líneas
           de producto</strong> (3 sábanas iguales = 1 línea) y el volumen es la suma de los productos de la guía.
@@ -498,7 +498,7 @@ export default function MaestroCanon({ fecha, api, apiSuave, descargarCSV, empre
 
       {vista !== "comparar" && !filas.length && !error && (
         <div style={{ background: "#fff", border: "1px solid #e6e9ef", borderRadius: 10, padding: 18, fontSize: 13, color: "#64748b" }}>
-          No hay guías de Canon para el {fecha}.
+          No hay guías del operador logístico para el {fecha}.
         </div>
       )}
 
