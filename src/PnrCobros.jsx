@@ -874,7 +874,7 @@ function ModuloNoShow({ usuario }) {
   const deSemana = useMemo(() => (filas || []).filter(f => semanaBrainDe(f.fecha) === semSel), [filas, semSel]);
   const visibles = useMemo(() => deSemana.filter(f => {
     const e = estadoDe(f);
-    if (filtro === "todos") return e !== "eliminado";
+    if (filtro === "todos") return true;   // igual que PNR: los eliminados se ven (atenuados) para poder restaurarlos
     return e === filtro;
   }), [deSemana, filtro, cobros]);
   const porDia = useMemo(() => {
@@ -902,7 +902,7 @@ function ModuloNoShow({ usuario }) {
   const btn = (color, bg) => ({ padding: "4px 10px", fontSize: 10, fontWeight: 700, borderRadius: 6, border: `1px solid ${color}`, background: bg, color, cursor: "pointer", whiteSpace: "nowrap" });
 
   const FILTROS = [
-    ["todos", "Todos", deSemana.filter(f => estadoDe(f) !== "eliminado").length],
+    ["todos", "Todos", deSemana.length],
     ["en_portal", "En portal · falta prefactura", cuenta.en_portal],
     ["en_prefactura", "En prefactura", cuenta.en_prefactura],
     ["pendiente", "No se publicaron", cuenta.pendiente],
@@ -967,7 +967,8 @@ function ModuloNoShow({ usuario }) {
           No hay no show en esta vista para la semana {semSel}.
         </div>
       ) : porDia.map(([dia, fs]) => {
-        const totDia = fs.reduce((s, f) => s + Number((cobros[clave(f)] || {}).monto || f.monto_tarifa || 0), 0);
+        const totDia = fs.filter(f => estadoDe(f) !== "eliminado")
+          .reduce((s, f) => s + Number((cobros[clave(f)] || {}).monto || f.monto_tarifa || 0), 0);
         return (
           <div key={dia} style={{ background: "#fff", border: "1px solid #e4e7ec", borderRadius: 10, overflow: "auto", marginBottom: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: "#f8fafc", borderBottom: "1px solid #e4e7ec" }}>
