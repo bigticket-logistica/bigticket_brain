@@ -4294,7 +4294,17 @@ function ConduccionGeotab({ mes }) {
     const d0 = `${mes}-01`; const fin = new Date(`${mes}-01T12:00:00`); fin.setMonth(fin.getMonth() + 1);
     Promise.all([
       api(`vw_geo_mes_cl?select=*&mes=eq.${d0}`),
-      api(`vw_gps_seguridad_cl?select=fecha,patente,ceco,tipo,empresa,km,vel_max,conduccion_min,ralenti_min,frenado,aceleracion,giro,exceso,cinturon,ocurrencias,puntaje&fecha=gte.${d0}&fecha=lt.${fin.toISOString().slice(0, 10)}&order=fecha&limit=20000`),
+      // Supabase entrega como máximo 1.000 filas por consulta: se piden por páginas hasta traer el mes completo
+      (async () => {
+        const base = `vw_gps_seguridad_cl?select=fecha,patente,ceco,tipo,empresa,km,vel_max,conduccion_min,ralenti_min,frenado,aceleracion,giro,exceso,cinturon,ocurrencias,puntaje&fecha=gte.${d0}&fecha=lt.${fin.toISOString().slice(0, 10)}&order=fecha,patente`;
+        let todo = [];
+        for (let off = 0; off < 40000; off += 1000) {
+          const pag = (await api(`${base}&offset=${off}&limit=1000`)) || [];
+          todo = todo.concat(pag);
+          if (pag.length < 1000) break;
+        }
+        return todo;
+      })(),
       api("ca_config_cl?clave=in.(geo_riesgo_basico,geo_riesgo_leve,geo_riesgo_medio,geo_nota_minima,geo_falta12_activa)&select=clave,valor"),
     ]).then(([m, d, c]) => {
       setMesRows(m || []); setDias(d || []);
