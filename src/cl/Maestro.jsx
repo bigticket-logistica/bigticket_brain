@@ -171,6 +171,17 @@ function PanelKpi({ kpi, onCerrar }) {
   );
 }
 
+// Tipo de vehículo que declara MELI en la ruta, en corto para la tabla
+// ("Small Van sin Branding" → "Small Van"); el texto completo queda en el título.
+const vehiculoCorto = (v) => String(v || "").replace(/\s+(sin|con)\s+branding/i, "").replace(/\s+/g, " ").trim();
+const colorVeh = (v) => {
+  const t = String(v || "").toLowerCase();
+  if (t.includes("huge")) return { c: "#7c2d12", f: "#ffedd5" };
+  if (t.includes("big")) return { c: "#9a3412", f: "#fff1e6" };
+  if (t.includes("large")) return { c: "#1e40af", f: "#e0ecff" };
+  return { c: "#334155", f: "#eef2f6" };
+};
+
 // Patente normalizada: mayúsculas, solo letras y números (igual que la base).
 const normPatente = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 // Tipo de ruta: cómo se muestra cada código del catálogo de servicios.
@@ -498,6 +509,7 @@ function FilaInterna({ h, madre, supervisor, pago, abierto, onAbrir }) {
       <td><Etiqueta texto={amb ? "Ambulancia interna" : `Sorting · turno ${h.turno || "—"}`} color="#A3440B" fondo="#FDEBDD" /></td>
       <td style={{ fontSize: 11, color: sinCert ? "#8A2F12" : "#33425A", maxWidth: 200 }}>{h.empresa || "Patente sin empresa certificada"}</td>
       <td style={{ fontWeight: 600 }}>{h.patente || "—"}</td>
+      <td style={{ color: "#cbd5e1" }}>—</td>
       <td style={{ color: "#334155", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>{h.conductor || "—"}</td>
       <td style={{ color: "#94a3b8", fontSize: 11 }}>N/A</td>
       <td style={{ maxWidth: 220, fontSize: 11, color: "#64748b" }} title={h.texto || undefined}>
@@ -708,6 +720,7 @@ function ModuloMaestroCL({ usuario } = {}) {
   const [vehSup, setVehSup] = useState({});              // patente → supervisor, para el Maestro Jornada
   const [supCeco, setSupCeco] = useState({});            // CECO → supervisor(es) de la bitácora (migración 78)
   const [supBit, setSupBit] = useState([]);              // supervisores de la bitácora (supervisores_bt)
+  const [vehMeli, setVehMeli] = useState({});            // id_ruta → tipo de vehículo que MELI declara en la ruta (vw_vehiculo_meli_dia)
   const [tipoRuta, setTipoRuta] = useState({});          // id_ruta → tipo de ruta (vw_tipo_ruta_dia, migración 67)
   const [servActivos, setServActivos] = useState([]);    // catálogo de servicios activos, para confirmar el tipo
   const [tipoEdit, setTipoEdit] = useState(null);        // viaje con el selector de tipo abierto
@@ -803,7 +816,7 @@ function ModuloMaestroCL({ usuario } = {}) {
     (async () => {
       try {
         const fallos = [];
-        const [res, jor, dev, tra, rec, cua, rr, zr, vs, ct, tr, sa] = await Promise.all([
+        const [res, jor, dev, tra, rec, cua, rr, zr, vs, ct, tr, sa, vm] = await Promise.all([
           apiSuave(`vw_maestro_resumen_dia?fecha=eq.${fecha}`, [], fallos),
           apiSuave(`vw_maestro_jornada?fecha=eq.${fecha}&order=cargados.desc.nullslast&limit=3000`, [], fallos),
           apiSuave(`vw_devoluciones_justif_cl?fecha=eq.${fecha}&order=cecos.asc&limit=8000`, [], fallos),
@@ -816,6 +829,7 @@ function ModuloMaestroCL({ usuario } = {}) {
           apiSuave("vw_cert_vehiculo_vigente?select=patente,tercero,rut_tercero,estado&limit=5000", [], fallos),
           apiSuave(`vw_tipo_ruta_dia?fecha=eq.${fecha}&select=id_ruta,tipo_sugerido,tipo_confirmado,tipo_ruta,estado_tipo,no_planificada,nombre_ruta,line_haul,con_ambulancia,confirmado_por,rol,nota&limit=3000`, [], fallos),
           apiSuave("servicios_tarifa?activo=eq.true&select=codigo,descripcion&order=orden,codigo", [], fallos),
+          apiSuave(`vw_vehiculo_meli_dia?fecha=eq.${fecha}&select=id_ruta,vehiculo_meli&limit=3000`, [], fallos),
         ]);
         if (fallos.length) setError("Algunas consultas no respondieron: " + fallos.join(" | "));
         if (!vivo) return;
@@ -825,6 +839,7 @@ function ModuloMaestroCL({ usuario } = {}) {
         setCertPat(await indiceCertronicCompleto(ct, jor));
         setTipoRuta(Object.fromEntries((tr || []).map(x => [String(x.id_ruta), x])));
         setServActivos(sa || []);
+        setVehMeli(Object.fromEntries((vm || []).map(x => [String(x.id_ruta), x.vehiculo_meli])));
         setRecuadre(rec[0] || null); setACuadrar(cua);
         setRecRuta(Object.fromEntries((rr || []).map(x => [String(x.id_ruta), x])));
         setLeidoAt(new Date());
@@ -842,7 +857,7 @@ function ModuloMaestroCL({ usuario } = {}) {
     setRecargando(true);
     try {
       const fallos = [];
-      const [res, jor, rec, cua, rr, zr, vs, ct, tr] = await Promise.all([
+      const [res, jor, rec, cua, rr, zr, vs, ct, tr, vm] = await Promise.all([
         apiSuave(`vw_maestro_resumen_dia?fecha=eq.${fecha}`, [], fallos),
         apiSuave(`vw_maestro_jornada?fecha=eq.${fecha}&order=cargados.desc.nullslast&limit=3000`, [], fallos),
         apiSuave(`vw_estado_recuadre?fecha_operativa=eq.${fecha}`, [], fallos),
@@ -852,6 +867,7 @@ function ModuloMaestroCL({ usuario } = {}) {
         apiSuave("vw_vehiculos_bt?select=patente,supervisor,cecos_operacion&limit=3000", [], fallos),
         apiSuave("vw_cert_vehiculo_vigente?select=patente,tercero,rut_tercero,estado&limit=5000", [], fallos),
         apiSuave(`vw_tipo_ruta_dia?fecha=eq.${fecha}&select=id_ruta,tipo_sugerido,tipo_confirmado,tipo_ruta,estado_tipo,no_planificada,nombre_ruta,line_haul,con_ambulancia,confirmado_por,rol,nota&limit=3000`, [], fallos),
+        apiSuave(`vw_vehiculo_meli_dia?fecha=eq.${fecha}&select=id_ruta,vehiculo_meli&limit=3000`, [], fallos),
       ]);
       setError(fallos.length ? "Algunas consultas no respondieron: " + fallos.join(" | ") : "");
       setResumen(res[0] || null); setJornada(jor);
@@ -859,6 +875,7 @@ function ModuloMaestroCL({ usuario } = {}) {
       setVehSup(Object.fromEntries((vs || []).map(x => [normPatente(x.patente), x])));
       setCertPat(await indiceCertronicCompleto(ct, jor));
       setTipoRuta(Object.fromEntries((tr || []).map(x => [String(x.id_ruta), x])));
+      setVehMeli(Object.fromEntries((vm || []).map(x => [String(x.id_ruta), x.vehiculo_meli])));
       setRecuadre(rec[0] || null); setACuadrar(cua);
       setRecRuta(Object.fromEntries((rr || []).map(x => [String(x.id_ruta), x])));
       setLeidoAt(new Date());
@@ -1796,7 +1813,7 @@ function ModuloMaestroCL({ usuario } = {}) {
   // Cada viaje con su CECOS real, segmentación, alerta del motor de zonas, supervisor,
   // empresa y tipo de ruta. Se usa para el día en pantalla y para la descarga por rango.
   // centro_meli guarda el código del centro de MELI (SRM1, SIL1…) que antes se mostraba como CECOS.
-  const enriquecerJornada = (filas, zonaRuta, tipoRuta, certPat, justMap = justif, recMap = recolRuta, hitosDia = hitos) => filas.map(r => {
+  const enriquecerJornada = (filas, zonaRuta, tipoRuta, certPat, justMap = justif, recMap = recolRuta, hitosDia = hitos, vehMap = vehMeli) => filas.map(r => {
     const hs = hitosDia.filter(h => String(h.id_ruta_madre) === String(r.id_viaje) && h.fecha === r.fecha);
     const ambs = hs.filter(h => h.tipo === "ambulancia"), obs = hs.filter(h => h.tipo === "observacion");
     const ajusteAi = ambs.reduce((a, h) => a + n(h.entregados), 0);
@@ -1840,6 +1857,7 @@ function ModuloMaestroCL({ usuario } = {}) {
                if (r.tipo === "colecta") return { supervisor: deCeco || dePatente, supervisor_fuente: deCeco ? "ceco" : dePatente ? "patente" : null };
                return { supervisor: dePatente || deCeco, supervisor_fuente: dePatente ? "patente" : deCeco ? "ceco" : null };
              })(),
+             vehiculo_meli: vehMap[String(r.id_viaje)] || null,
              empresa: certPat[normPatente(r.patente)]?.tercero || null,
              empresa_rut: certPat[normPatente(r.patente)]?.rut_tercero || null,
              empresa_estado: certPat[normPatente(r.patente)]?.estado || null,
@@ -1971,7 +1989,9 @@ function ModuloMaestroCL({ usuario } = {}) {
         const rr = await leerTodo(`recolectas_ruta_cl?${rango("fecha")}&cantidad=gt.0&select=fecha,id_ruta,cantidad,registrado_por`, "fecha.asc,id_ruta.asc", "recolectas");
         const rm = Object.fromEntries(rr.map(x => [String(x.id_ruta), x]));
         const hr = await leerTodo(`vw_hitos_maestro_cl?${rango("fecha")}&anulado=eq.false`, "fecha.asc,codigo.asc", "hitos");
-        const todas = enriquecerJornada(jor, z, t, cp, jm, rm, hr);
+        const vmr = await leerTodo(`vw_vehiculo_meli_dia?${rango("fecha")}&select=id_ruta,vehiculo_meli`, "fecha.asc,id_ruta.asc", "vehículos MELI");
+        const vmm = Object.fromEntries(vmr.map(x => [String(x.id_ruta), x.vehiculo_meli]));
+        const todas = enriquecerJornada(jor, z, t, cp, jm, rm, hr, vmm);
         filas = rFiltros ? filtrarJornada(todas) : todas;
         const hrVis = hr.filter(h => h.tipo === "sorting" ? (!rFiltros || !cecos || h.ceco === cecos) : filas.some(r => String(r.id_viaje) === String(h.id_ruta_madre) && r.fecha === h.fecha));
         filas = [...filas, ...internasCSV(hrVis, filas, h => reemplazoDe(h.ceco, h.fecha)?.supervisor_maestro || supCeco[h.ceco] || "")];
@@ -2126,7 +2146,7 @@ function ModuloMaestroCL({ usuario } = {}) {
   // Cliente del maestro: MELI (todas las pestañas de siempre) o CANON (DispatchTrack)
   const CLIENTES = [
     { id: "meli",  label: "MELI",  sub: "Jornada consolidada desde MELI · reemplaza la carga manual del Excel · Solo operación MELI (ML_* · SRM1–SRM4)" },
-    { id: "canon", label: "Operador Logístico", sub: "Operadores logísticos (Canon, Hypnos y otros) · DispatchTrack · una línea por guía · reemplaza el maestro manual de los supervisores (C_RM · C_VIÑA)" },
+    { id: "canon", label: "CANON", sub: "Canon · DispatchTrack · una línea por guía · reemplaza el maestro manual de los supervisores (C_RM · C_VIÑA)" },
   ];
   const elegirCliente = (c) => { setCliente(c); setTab(c === "canon" ? "canon" : "jornada"); };
 
@@ -2383,7 +2403,8 @@ function ModuloMaestroCL({ usuario } = {}) {
                     <tr>
                       <th>ID Viaje</th><th title="API: informado por MELI · Interno: hito de la bitácora">Origen</th>
                       <th title="Bodega de origen en MELI (lo que antes se mostraba como CECOS)">Bodega</th>
-                      <th>CECO real</th><th>Supervisor</th><th>Tipo de ruta</th><th>Empresa (Certronic)</th><th>Patente</th><th>Conductor</th>
+                      <th>CECO real</th><th>Supervisor</th><th>Tipo de ruta</th><th>Empresa (Certronic)</th><th>Patente</th>
+                      <th title="Tipo de vehículo que MELI declara en la ruta (Small, Large, Big, Huge Van…)">Vehículo MELI</th><th>Conductor</th>
                       <th>Ayud.</th><th title="Observaciones del supervisor en Hitos Maestro">Observación</th>
                       <th className="num">Paradas</th><th className="num">Cargados</th>
                       <th className="num">Entregados</th>
@@ -2500,6 +2521,11 @@ function ModuloMaestroCL({ usuario } = {}) {
                           )}
                         </td>
                         <td style={{ fontWeight: 600 }}>{r.patente || "—"}</td>
+                        <td style={{ minWidth: 96, whiteSpace: "nowrap" }} title={r.vehiculo_meli || "MELI no informó el tipo de vehículo"}>
+                          {r.vehiculo_meli
+                            ? <Etiqueta texto={vehiculoCorto(r.vehiculo_meli)} color={colorVeh(r.vehiculo_meli).c} fondo={colorVeh(r.vehiculo_meli).f} />
+                            : <span style={{ color: "#cbd5e1" }}>—</span>}
+                        </td>
                         <td style={{ color: "#334155", maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis" }}>{r.conductor || "—"}</td>
                         <td>{r.con_ayudante ? <Etiqueta texto="Sí" color="#0d8043" fondo="#e7f6ec" /> : <span style={{ color: "#cbd5e1" }}>—</span>}</td>
                         <td style={{ maxWidth: 220, fontSize: 11.5 }} title={r.observacion || undefined}>
@@ -2608,7 +2634,7 @@ function ModuloMaestroCL({ usuario } = {}) {
                             <FilaInterna h={h} madre={r} pago={pagoHitos[h.codigo]} abierto={hitoAbierto === h.codigo}
                                          onAbrir={() => setHitoAbierto(hitoAbierto === h.codigo ? null : h.codigo)} />
                             {hitoAbierto === h.codigo && (
-                              <tr><td colSpan={28} style={{ background: "#FFF4EC", padding: "10px 14px 14px" }}>
+                              <tr><td colSpan={29} style={{ background: "#FFF4EC", padding: "10px 14px 14px" }}>
                                 <PanelHito h={h} pago={pagoHitos[h.codigo]} quien={usuario?.nombre || usuario?.email || "analista"}
                                            onListo={async () => { setHitoAbierto(null); await recargar(); }} />
                               </td></tr>
@@ -2617,14 +2643,14 @@ function ModuloMaestroCL({ usuario } = {}) {
                         ))}
                       {r.tipo !== "colecta" && devAbierta === String(r.id_viaje) && (
                         <tr>
-                          <td colSpan={28} style={{ background: "#fdf6f5", padding: "10px 14px 14px", borderBottom: "2px solid #f3d4cf" }}>
+                          <td colSpan={29} style={{ background: "#fdf6f5", padding: "10px 14px 14px", borderBottom: "2px solid #f3d4cf" }}>
                             <DetalleDevoluciones r={r} filas={devol.filter(d => String(d.id_viaje) === String(r.id_viaje))} />
                           </td>
                         </tr>
                       )}
                       {r.tipo === "colecta" && colAbierta === String(r.id_viaje) && (
                         <tr>
-                          <td colSpan={28} style={{ background: "#f3f7fc", padding: "10px 14px 14px", borderBottom: "2px solid #dbe7f7" }}>
+                          <td colSpan={29} style={{ background: "#f3f7fc", padding: "10px 14px 14px", borderBottom: "2px solid #dbe7f7" }}>
                             <DetalleColecta d={colDet[String(r.id_viaje)]} />
                           </td>
                         </tr>
@@ -2637,7 +2663,7 @@ function ModuloMaestroCL({ usuario } = {}) {
                                      onAbrir={() => setHitoAbierto(hitoAbierto === h.codigo ? null : h.codigo)}
                                      supervisor={reemplazoDe(h.ceco, h.fecha)?.supervisor_maestro || supCeco[h.ceco] || null} />
                         {hitoAbierto === h.codigo && (
-                          <tr><td colSpan={28} style={{ background: "#FFF4EC", padding: "10px 14px 14px" }}>
+                          <tr><td colSpan={29} style={{ background: "#FFF4EC", padding: "10px 14px 14px" }}>
                             <PanelHito h={h} pago={pagoHitos[h.codigo]} quien={usuario?.nombre || usuario?.email || "analista"}
                                        onListo={async () => { setHitoAbierto(null); await recargar(); }} />
                           </td></tr>
@@ -2645,7 +2671,7 @@ function ModuloMaestroCL({ usuario } = {}) {
                       </Fragment>
                     ))}
                     {!jornadaVista.length && (
-                      <tr><td colSpan={28} style={{ padding: 20, color: "#8a94a6", textAlign: "center" }}>
+                      <tr><td colSpan={29} style={{ padding: 20, color: "#8a94a6", textAlign: "center" }}>
                         Ningún viaje coincide con los filtros. Prueba limpiando la búsqueda o el CECOS.
                       </td></tr>
                     )}
@@ -4546,6 +4572,7 @@ const COLS_JORNADA = [
   { titulo: "ESTADO_CERTRONIC", valor: r => r.empresa_estado || "" },
   { titulo: "TERCERO_MELI", campo: "tercero" },
   { titulo: "PATENTE", campo: "patente" },
+  { titulo: "VEHICULO_MELI", valor: r => r.vehiculo_meli || "" },
   { titulo: "CONDUCTOR", campo: "conductor" },
   { titulo: "CON_AYUDANTE", valor: r => (r.con_ayudante ? "SI" : "NO") },
   { titulo: "PARADAS", campo: "paradas" },
