@@ -8436,12 +8436,16 @@ function ModuloCertificaciones() {
       if (enValidacion.length === 0) return;
 
       const { data: existentes } = await sb
-        .from("certificaciones_mx").select("lead_crm_id, curp");
+        .from("certificaciones_mx").select("lead_crm_id, curp, etapa_kanban");
       const idsExistentes = (existentes || []).map(e => e.lead_crm_id).filter(Boolean);
       // Un mismo conductor puede tener dos leads en el CRM (caso Esmeralda Jiménez).
-      // Si ya existe una tarjeta con su CURP, venga del lead que venga, no se crea otra.
+      // Si ya existe una tarjeta VIGENTE con su CURP, venga del lead que venga, no
+      // se crea otra. Las rechazadas no cuentan: quien fue rechazado puede volver a
+      // postular (ej. persona física que pasa a persona moral, caso Arshel Hernández).
       const normCurp = (c) => String(c || "").trim().toUpperCase();
-      const curpsExistentes = new Set((existentes || []).map(e => normCurp(e.curp)).filter(Boolean));
+      const curpsExistentes = new Set((existentes || [])
+        .filter(e => e.etapa_kanban !== "rechazado")
+        .map(e => normCurp(e.curp)).filter(Boolean));
 
       const nuevos = enValidacion.filter(o => {
         if (idsExistentes.includes(o.lead_id)) return false;
