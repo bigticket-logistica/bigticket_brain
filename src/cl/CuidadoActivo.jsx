@@ -4800,8 +4800,9 @@ function Combustible({ quien }) {
           {cargando || "Cargar informe de Copec (Excel)"}
           <input type="file" accept=".xlsx,.xls" style={{ display: "none" }} disabled={!!cargando} onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
+        <button style={btn(vista === "correos" ? undefined : "sec")} onClick={() => setVista("correos")} title="Encender o apagar los avisos, editar los textos y ver los correos enviados">⚙ Correos y encendido</button>
       </div>
-      {vista === "mes" ? <CombustibleMes key={mes + rev} mes={mes} quien={quien} /> : vista === "kmno" ? <KmNoOperativos key={mes + rev} mes={mes} quien={quien} /> : vista === "km" ? <CombustibleKm key={mes + rev} mes={mes} /> : <CombustibleCargas key={mes + rev} mes={mes} />}
+      {vista === "correos" ? <MantCorreosKmno quien={quien} /> : vista === "mes" ? <CombustibleMes key={mes + rev} mes={mes} quien={quien} /> : vista === "kmno" ? <KmNoOperativos key={mes + rev} mes={mes} quien={quien} /> : vista === "km" ? <CombustibleKm key={mes + rev} mes={mes} /> : <CombustibleCargas key={mes + rev} mes={mes} />}
     </div>
   );
 }
