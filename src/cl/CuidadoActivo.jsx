@@ -4795,7 +4795,7 @@ function Combustible({ quien }) {
     <div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
         {[["mes", "Resumen del mes"], ["kmno", "Km no operativos"], ["km", "Km Geotab vs. ruta"], ["cargas", "Cargas de Copec"]].map(([k, t]) => <button key={k} style={btn(vista === k ? undefined : "sec")} onClick={() => setVista(k)}>{t}</button>)}
-        <label style={{ fontSize: 12.5, color: C.suave, marginLeft: 8 }}>Mes <input type="month" style={inp} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
+        <label style={{ fontSize: 12.5, color: C.suave, marginLeft: 8, display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>Mes <input type="month" style={{ ...inp, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
         <label style={{ ...btn("sec"), display: "inline-block", cursor: cargando ? "wait" : "pointer" }}>
           {cargando || "Cargar informe de Copec (Excel)"}
           <input type="file" accept=".xlsx,.xls" style={{ display: "none" }} disabled={!!cargando} onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
