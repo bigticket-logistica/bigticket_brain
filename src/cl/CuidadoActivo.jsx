@@ -97,6 +97,9 @@ const ESTADO = {
 const chip = (txt, bg, fg) => <span style={{ background: bg, color: fg, borderRadius: 20, padding: "2px 9px", fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>{txt}</span>;
 const btn = (tono) => ({ border: tono === "sec" ? `1px solid ${C.borde}` : "none", background: tono === "sec" ? "#fff" : tono === "rojo" ? C.rojo : tono === "verde" ? C.verde : C.navy, color: tono === "sec" ? C.navy : "#fff", borderRadius: 8, padding: "7px 12px", fontSize: 12.5, fontWeight: 700, cursor: "pointer" });
 const inp = { border: `1px solid ${C.borde}`, borderRadius: 8, padding: "7px 10px", fontSize: 13, fontFamily: "inherit" };
+// Campo dentro de una fila de filtros: ancho propio (el estilo general del Brain pone los campos a todo el ancho)
+const inpFila = { ...inp, width: "auto", flex: "0 0 auto" };
+const lblMes = { fontSize: 12.5, color: C.suave, display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" };
 
 // ── Navegación: la patente abre su ficha desde cualquier pestaña (P-01a) y los enlaces llevan al módulo (E-10) ──
 let fichaPendiente = null;
@@ -1697,7 +1700,7 @@ function UsoMesFlota() {
   const celda = { padding: "6px 8px", borderBottom: `1px solid ${C.borde}`, fontSize: 12.5 };
   return (
     <div>
-      <label style={{ fontSize: 12.5, color: C.suave }}>Mes <input type="month" style={inp} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
+      <label style={lblMes}>Mes <input type="month" style={{ ...inpFila, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
       {d === null ? <div style={{ color: C.tenue, marginTop: 10 }}>Calculando…</div> : (
         <>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", margin: "12px 0" }}>
@@ -4200,7 +4203,7 @@ function Indicadores({ quien, rol }) {
     <div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
         {[["geotab", "Conducción Geotab"], ["mes", "Incumplimientos del mes"], ["detalle", "Detalle de faltas"], ["uso", "Uso fuera de horario"], ["multas", "Multas (Anexo III)"]].map(([k, t]) => <button key={k} style={btn(vista === k ? undefined : "sec")} onClick={() => setVista(k)}>{t}</button>)}
-        {vista !== "multas" && <label style={{ fontSize: 12.5, color: C.suave, marginLeft: 8 }}>Mes <input type="month" style={inp} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>}
+        {vista !== "multas" && <label style={{ ...lblMes, marginLeft: 8 }}>Mes <input type="month" style={{ ...inpFila, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>}
       </div>
       {vista === "geotab" ? <ConduccionGeotab mes={mes} /> : vista === "mes" ? <IncumplimientosMes mes={mes} /> : vista === "detalle" ? <DetalleFaltas mes={mes} /> : vista === "uso" ? <UsoFueraHorario mes={mes} /> : <MultasAnexo quien={quien} puede={rol === "superadmin"} />}
     </div>
@@ -4353,11 +4356,11 @@ function ConduccionGeotab({ mes }) {
       <div style={{ background: "#eef2f8", color: C.navy, borderRadius: 8, padding: "8px 12px", fontSize: 12.5, marginBottom: 12 }}>
         Puntaje con la fórmula del Safety Scorecard de Geotab: cada regla baja 10 puntos por ocurrencia cada 100 km; total = 15 % aceleración + 25 % frenado + 15 % giro + 35 % exceso &gt; 8 % + 10 % cinturón. Nota del mes = promedio de los días con actividad. Falta N° 12 {cfgR.activa === "si" ? "encendida" : "apagada"}.
       </div>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-        <select style={inp} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}><option value="">BT y terceros</option><option value="BT">BT</option><option value="Tercero">Tercero</option></select>
-        <select style={inp} value={f.ceco} onChange={(e) => setF({ ...f, ceco: e.target.value })}><option value="">Todos los CECO</option>{cecos.map((c) => <option key={c} value={c}>{c}</option>)}</select>
-        <input style={{ ...inp, minWidth: 200 }} placeholder="Patente o empresa" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
-        <label style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={bajo90} onChange={(e) => setBajo90(e.target.checked)} /> Nota inferior al {cfgR.min} %</label>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12, alignItems: "center" }}>
+        <select style={{ ...inpFila, width: 150 }} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}><option value="">BT y terceros</option><option value="BT">BT</option><option value="Tercero">Tercero</option></select>
+        <select style={{ ...inpFila, width: 180 }} value={f.ceco} onChange={(e) => setF({ ...f, ceco: e.target.value })}><option value="">Todos los CECO</option>{cecos.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <input style={{ ...inpFila, width: 220 }} placeholder="Patente o empresa" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
+        <label style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={bajo90} onChange={(e) => setBajo90(e.target.checked)} /> Nota inferior al {cfgR.min} %</label>
         <button style={btn("sec")} disabled={actualizando} onClick={() => setTick((t) => t + 1)}>{actualizando ? "Actualizando…" : "Actualizar datos"}</button>
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
@@ -4795,7 +4798,7 @@ function Combustible({ quien }) {
     <div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
         {[["mes", "Resumen del mes"], ["kmno", "Km no operativos"], ["km", "Km Geotab vs. ruta"], ["cargas", "Cargas de Copec"]].map(([k, t]) => <button key={k} style={btn(vista === k ? undefined : "sec")} onClick={() => setVista(k)}>{t}</button>)}
-        <label style={{ fontSize: 12.5, color: C.suave, marginLeft: 8, display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>Mes <input type="month" style={{ ...inp, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
+        <label style={{ ...lblMes, marginLeft: 8 }}>Mes <input type="month" style={{ ...inpFila, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
         <label style={{ ...btn("sec"), display: "inline-block", cursor: cargando ? "wait" : "pointer" }}>
           {cargando || "Cargar informe de Copec (Excel)"}
           <input type="file" accept=".xlsx,.xls" style={{ display: "none" }} disabled={!!cargando} onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
@@ -5964,7 +5967,7 @@ function Conciliaciones({ quien }) {
   return (
     <div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
-        <label style={{ fontSize: 12.5, color: C.suave }}>Mes <input type="month" style={inp} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
+        <label style={lblMes}>Mes <input type="month" style={{ ...inpFila, width: 170 }} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
         {(!cierre || cierre.estado === "revision_operaciones") && <button style={btn()} disabled={busy} onClick={() => correr("fn_conc_generar", { p_mes: `${mes}-01`, p_por: quien }, (r) => `Cierre con ${r.items} cobros. Operaciones tiene hasta el ${fh(r.ops_hasta)} para justificar.`)}>{cierre ? "Completar cierre" : "Generar cierre del mes"}</button>}
         {cierre && cierre.estado === "revision_operaciones" && <button style={btn("verde")} disabled={busy || opsAbierto} title={opsAbierto ? "Operaciones todavía está en su plazo" : ""} onClick={() => window.confirm("Se notifica a cada tercero en su portal y empieza su plazo para apelar. ¿Enviar?") && correr("fn_conc_enviar", { p_cierre: cierre.id, p_por: quien }, (r) => `${r.notificados} cobros notificados.`)}>Enviar a los terceros</button>}
         {cierre && cierre.estado !== "revision_operaciones" && <button style={btn()} disabled={busy} onClick={() => correr("fn_conc_informar_finanzas", { p_cierre: cierre.id, p_por: quien }, (r) => r.informados ? `${r.informados} cobros firmes informados a Finanzas.` : "No hay cobros firmes nuevos por informar.")}>Informar a Finanzas</button>}

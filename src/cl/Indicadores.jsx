@@ -14,7 +14,8 @@ async function rpc(fn, body) {
   if (!r.ok) throw new Error((j && (j.message || j.hint)) || `Error ${r.status}`);
   return j;
 }
-const inp = { border: `1px solid ${C.borde}`, borderRadius: 8, padding: "7px 10px", fontSize: 13, fontFamily: "inherit", background: "#fff" };
+// width «auto»: el estilo general del Brain pone los campos a todo el ancho
+const inp = { border: `1px solid ${C.borde}`, borderRadius: 8, padding: "7px 10px", fontSize: 13, fontFamily: "inherit", background: "#fff", width: "auto", flex: "0 0 auto" };
 const btn = (sec) => ({ border: sec ? `1px solid ${C.borde}` : "none", background: sec ? "#fff" : C.navy, color: sec ? C.navy : "#fff", borderRadius: 10, padding: "8px 14px", fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" });
 const n = (v) => Number(v || 0);
 const fmt = (v) => n(v).toLocaleString("es-CL");
