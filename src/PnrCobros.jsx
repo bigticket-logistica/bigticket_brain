@@ -248,6 +248,7 @@ export default function CobrosTerceros({ usuario }) {
     { id: "pnr", label: "PNR", desc: "Pedido no resuelto" },
     { id: "robos", label: "Robos y extravíos", desc: "Paquetes perdidos en ruta" },
     { id: "noshow", label: "No Show", desc: "Rutas comprometidas y no operadas" },
+    { id: "cancelaciones", label: "Cancelaciones", desc: "Rutas canceladas: pago al tercero" },
   ];
   return (
     <div>
@@ -267,6 +268,7 @@ export default function CobrosTerceros({ usuario }) {
       {sub === "pnr" && <ModuloPnr usuario={usuario} />}
       {sub === "robos" && <ModuloRobos usuario={usuario} />}
       {sub === "noshow" && <ModuloNoShow usuario={usuario} />}
+      {sub === "cancelaciones" && <ModuloCancelaciones usuario={usuario} />}
     </div>
   );
 }
@@ -856,12 +858,19 @@ function ModuloNoShow({ usuario }) {
     if (!isFinite(monto) || monto <= 0) { setMsg({ ok: false, txt: "Monto inválido." }); return; }
     setGuardando(clave(f)); setMsg(null);
     try {
-      const { error } = await sb.from("cobros_noshow_mx").upsert({
-        fecha: f.fecha, service_center: f.sc, placa: f.placa,
+      // Llave día + SC + placa + ruta (30-nov-2026): se busca y se actualiza o se crea.
+      const fila = {
+        fecha: f.fecha, service_center: f.sc, placa: f.placa, travel_id: f.travel_id || null,
         tercero_id: f.tercero_id, empresa_nombre: f.empresa,
         monto, semana: String(semanaBrainDe(f.fecha)), estado: "enviado",
         justificacion: f.noshow_justificacion, asignado_por: quien, origen: "manual",
-      }, { onConflict: "fecha,service_center,placa" });
+      };
+      let q = sb.from("cobros_noshow_mx").select("id").eq("fecha", f.fecha).eq("service_center", f.sc).eq("placa", f.placa);
+      q = f.travel_id ? q.eq("travel_id", f.travel_id) : q.is("travel_id", null);
+      const { data: ya } = await q.maybeSingle();
+      const { error } = ya
+        ? await sb.from("cobros_noshow_mx").update(fila).eq("id", ya.id)
+        : await sb.from("cobros_noshow_mx").insert(fila);
       if (error) throw error;
       avisarPortal("cobro", { tercero_id: f.tercero_id, sc: f.sc });
       setMsg({ ok: true, txt: `No show del ${f.fecha} publicado a ${f.empresa} · ${money(monto)}. Para cobrarlo en la prefactura, usa "Agregar a prefactura".` });
@@ -1004,6 +1013,476 @@ function ModuloNoShow({ usuario }) {
                       <td style={{ ...td, color: "#94a3b8", fontSize: 11, maxWidth: 260 }}>{f.noshow_justificacion || "—"}</td>
                       <td style={{ ...td, textAlign: "right", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: monto ? "#b91c1c" : "#cbd5e1", whiteSpace: "nowrap" }}>
                         {monto ? money(monto) : "sin monto"}
+                      </td>
+                      <td style={td}>
+                        {e === "en_portal" && (<>
+                          {chip("#fef3c7", "#92400e", "EN PORTAL · falta prefactura")}
+                          <div style={{ fontSize: 9, color: "#94a3b8", marginTop: 3 }}>
+                            {c.origen === "automatico" ? "publicado solo" : `publicado a mano · ${c.asignado_por || "—"}`} · {fechaHoraMx(c.created_at)}
+                          </div>
+                        </>)}
+                        {e === "en_prefactura" && (<>
+                          {chip("#dcfce7", "#166534", `EN PREFACTURA · sem ${c.aplicado_semana}`)}
+                          <div style={{ fontSize: 9, color: "#94a3b8", marginTop: 3 }}>{c.origen === "automatico" ? "publicado solo" : "publicado a mano"}</div>
+                        </>)}
+                        {e === "pendiente" && (<>
+                          {chip("#fee2e2", "#991b1b", "NO SE PUBLICÓ")}
+                          <div style={{ fontSize: 9, color: "#991b1b", marginTop: 3, maxWidth: 180 }}>{motivoPendiente(f)}</div>
+                        </>)}
+                        {e === "eliminado" && (<>
+                          {chip("#e2e8f0", "#475569", "ELIMINADO")}
+                          <div style={{ fontSize: 9, color: "#64748b", marginTop: 3, maxWidth: 200 }}
+                            title={c.eliminado_motivo || ""}>
+                            {c.eliminado_por || "—"} · {fechaHoraMx(c.eliminado_at)}<br />{c.eliminado_motivo || ""}
+                          </div>
+                        </>)}
+                      </td>
+                      <td style={{ ...td, textAlign: "right" }}>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 5, alignItems: "flex-end" }}>
+                          {e === "en_portal" && (
+                            <button onClick={() => agregarPrefactura(f)} disabled={ocupado} style={btn("#1d4ed8", "#eff6ff")}>
+                              {ocupado ? "…" : "Agregar a prefactura"}
+                            </button>
+                          )}
+                          {e === "en_portal" && (
+                            <button onClick={() => agregarEnOtroSC(f)} disabled={ocupado} style={btn("#6d28d9", "#f5f3ff")}
+                              title="Agregarlo a la prefactura de otro SC donde la empresa tuvo operación">
+                              Agregar en otro SC
+                            </button>
+                          )}
+                          {e === "eliminado" && (
+                            <button onClick={() => restaurarNoShow(f)} disabled={ocupado} style={btn("#166534", "#f0fdf4")}>
+                              {ocupado ? "…" : "Restaurar"}
+                            </button>
+                          )}
+                          {(e === "en_portal" || e === "en_prefactura") && (
+                            <button onClick={() => eliminar(f)} disabled={ocupado} style={btn("#b91c1c", "#fff")}>Eliminar</button>
+                          )}
+                          {e === "pendiente" && (
+                            <button onClick={() => publicarManual(f)} disabled={ocupado || !f.tercero_id}
+                              style={f.tercero_id ? btn("#92400e", "#fffbeb") : { ...btn("#94a3b8", "#f8fafc"), cursor: "not-allowed" }}>
+                              {ocupado ? "…" : "Publicar a mano"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+
+function ModuloCancelaciones({ usuario }) {
+  // Cancelaciones (2-dic-2026) — mismo modelo que el No Show, pero es un PAGO:
+  //  · Lo que el supervisor declara como cancelación en la Bitácora se publica
+  //    SOLO en el portal del tercero, con su monto: tarifa 0-100 km del vehículo
+  //    y tipo de ruta × 75 % (SDD) o × 40 % (SPOT). Desde el 30-nov-2026.
+  //  · A la prefactura entra solo a mano, con el botón de cada fila, como línea
+  //    POSITIVA (suma). Código único: cancel|fecha|SC|placa|ruta.
+  // Reglas (18-nov-2026):
+  //  · Lo que declara el supervisor en la Bitácora se publica SOLO en el portal,
+  //    con el monto calculado (tarifa 0-100 km del site × 1.2) y la empresa que
+  //    tenía la placa ese día. Lo hace la base de datos, no esta pantalla.
+  //  · A la prefactura entra solo a mano, con el botón de cada fila.
+  //  · Una cancelación solo se anula si el analista lo elimina aquí, con motivo: queda
+  //    marcado como eliminado (no se borra) y sale del portal.
+  const [filas, setFilas] = useState(null);
+  const [cobros, setCobros] = useState({});
+  const [guardando, setGuardando] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [semSel, setSemSel] = useState(() => semanaBrainHoy());
+  const [filtro, setFiltro] = useState("todos");
+  const quien = (usuario && (usuario.nombre || usuario.email)) || "Brain";
+
+  // Llave dla cancelación: fecha|SC|placa|ruta (30-nov-2026). La ruta (travel_id)
+  // distingue dos cancelación de la misma placa el mismo día. Los de la Bitácora
+  // antigua no tienen ruta y quedan como fecha|SC|placa.
+  const clave = (f) => `${String(f.fecha || "").slice(0, 10)}|${String(f.sc || "").trim().toUpperCase()}|${String(f.placa || "").trim().toUpperCase()}`
+    + (f.travel_id ? `|${String(f.travel_id).trim()}` : "");
+  // Código oficial en la prefactura (igual que fn_noshow_codigo en la base)
+  const codigo = (f) => `cancel|${clave(f)}`;
+  const claveAntigua = (f) => `${String(f.fecha || "").slice(0, 10)}|${String(f.sc || "").trim().toUpperCase()}|${String(f.placa || "").trim().toUpperCase()}`;
+
+  // Códigos de las cancelaciones que ya están en alguna prefactura (noshow|fecha|SC|placa).
+  const [idsEnPref, setIdsEnPref] = useState(new Set());
+
+  // Se lee SOLO la semana elegida (23-nov-2026): la base entrega como máximo
+  // 1.000 filas por consulta, y sin filtro de fecha las cancelaciones recientes
+  // quedaban fuera y la pantalla los mostraba como "no se publicó".
+  const cargar = useCallback(async () => {
+    setFilas(null);
+    const lunes = new Date(Date.UTC(2026, 5, 1) + (semSel - 24) * 7 * 86400000);
+    const desde = lunes.toISOString().slice(0, 10);
+    const hasta = new Date(lunes.getTime() + 6 * 86400000).toISOString().slice(0, 10);
+    const [v, cs, pf] = await Promise.all([
+      sb.from("vw_cancelaciones_declaradas").select("*").gte("fecha", desde).lte("fecha", hasta).order("fecha", { ascending: false }),
+      sb.from("cobros_cancelacion_mx").select("*").gte("fecha", desde).lte("fecha", hasta),
+      // Prefacturas donde puede estar una cancelación de esta semana (esta y las 3 siguientes)
+      sb.from("conciliaciones_terceros").select("detalle").gte("semana", semSel).lte("semana", semSel + 3),
+    ]);
+    if (v.error) { setMsg({ ok: false, txt: "No se pudo leer la Bitácora: " + v.error.message }); setFilas([]); return; }
+    // Si no se pudo leer lo publicado, se avisa: nunca se muestra todo como "no se publicó".
+    if (cs.error) { setMsg({ ok: false, txt: "No se pudieron leer las cancelaciones publicados: " + cs.error.message }); setFilas([]); return; }
+    const m = {};
+    const k3 = (fe, sc, pl, tr) => `${String(fe || "").slice(0, 10)}|${String(sc || "").trim().toUpperCase()}|${String(pl || "").trim().toUpperCase()}` + (tr ? `|${String(tr).trim()}` : "");
+    for (const c of (cs.data || [])) m[k3(c.fecha, c.service_center, c.placa, c.travel_id)] = c;
+    const ids = new Set();
+    for (const r of (pf.data || [])) for (const d of (Array.isArray(r.detalle) ? r.detalle : [])) {
+      const id = String((d && d._id) || "");
+      if (id.startsWith("cancel|")) ids.add(id.slice(7));
+    }
+    setIdsEnPref(ids);
+    setCobros(m);
+    setFilas(v.data || []);
+  }, [semSel]);
+
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const fechaHoraMx = (iso) => {
+    if (!iso) return "—";
+    try { return new Date(iso).toLocaleString("es-MX", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" }); }
+    catch { return String(iso).slice(0, 16).replace("T", " "); }
+  };
+  const diaLargo = (iso) => {
+    try { return new Date(iso + "T12:00:00").toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" }); }
+    catch { return iso; }
+  };
+
+  // Estado de cada cancelación, en una sola palabra.
+  const estadoDe = (f) => {
+    const c = cobros[clave(f)];
+    if (c && c.estado === "eliminado") return "eliminado";
+    // En prefactura: si quedó marcado, o si su código está en alguna prefactura,
+    // haya entrado por donde haya entrado.
+    if (c && c.estado === "enviado") return (c.aplicado_semana || idsEnPref.has(clave(f))) ? "en_prefactura" : "en_portal";
+    return "pendiente";
+  };
+
+  // Por qué no se publicó solo: falta un dato del supervisor o es anterior al corte.
+  const motivoPendiente = (f) => {
+    if (String(f.fecha) < "2026-11-30") return "anterior al 30-nov: se paga a mano";
+    if (String(f.placa || "").startsWith("RUTA-")) return "sin placa: el supervisor debe registrarla";
+    if (/demo/i.test(String(f.empresa || ""))) return "empresa de prueba: corregir en la Bitácora";
+    if (!f.tercero_id) return "sin empresa para la placa";
+    if (f.monto_tarifa == null) return f.tarifa_fuente || "sin tarifa";
+    return "pendiente de publicar";
+  };
+
+  // ── Agregar a la prefactura (siempre manual) ──
+  // SC donde la empresa tuvo operación esa semana (vista previa + prefacturas)
+  const scsDeEmpresa = async (empresa, semana) => {
+    const s = new Set();
+    try {
+      const { data } = await sb.rpc("get_conciliacion_terceros_detalle", { p_semana: semana, p_empresa: empresa, p_sc: null });
+      for (const d of data || []) if (d.service_center_id) s.add(d.service_center_id);
+    } catch (e) { console.error("SC de la empresa:", e); }
+    const { data: conc } = await sb.from("conciliaciones_terceros").select("service_center").eq("empresa_nombre", empresa).eq("semana", semana);
+    for (const c of conc || []) if (c.service_center) s.add(c.service_center);
+    return [...s].sort();
+  };
+  const agregarEnOtroSC = async (f) => {
+    const semRuta = semanaBrainDe(f.fecha);
+    const scs = await scsDeEmpresa(f.empresa, semRuta);
+    if (!scs.length) { setMsg({ ok: false, txt: `${f.empresa} no tiene operación en la semana ${semRuta}.` }); return; }
+    const resp = window.prompt(`¿En qué SC pagar la cancelación del ${f.fecha} · ${f.placa}?\n\nCorresponde a ${f.sc}. SC de ${f.empresa} con operación en la semana ${semRuta}:\n${scs.join(", ")}`, scs.includes(f.sc) ? f.sc : scs[0]);
+    if (resp === null) return;
+    const sc = String(resp).trim().toUpperCase();
+    if (!scs.includes(sc)) { setMsg({ ok: false, txt: `${sc} no es un SC con operación de ${f.empresa} en la semana ${semRuta}.` }); return; }
+    await agregarPrefactura(f, sc);
+  };
+  const restaurarNoShow = async (f) => {
+    const motivo = window.prompt(`Restaurar la cancelación del ${f.fecha} · ${f.placa}: vuelve a estar publicado, listo para agregarlo a una prefactura.\n\nMotivo (opcional):`, "");
+    if (motivo === null) return;
+    setGuardando(clave(f)); setMsg(null);
+    const { data: r, error } = await sb.rpc("fn_cobro_marcar", { p_codigo: codigo(f), p_accion: "restaurar", p_motivo: motivo, p_usuario: quien, p_sc: null, p_semana: null });
+    setGuardando(null);
+    if (error || (r && r.ok === false)) { setMsg({ ok: false, txt: "No se pudo restaurar: " + ((error && error.message) || (r && r.motivo) || "error") }); return; }
+    setMsg({ ok: true, txt: `Cancelación del ${f.fecha} · ${f.placa} restaurado. Ya puedes agregarlo a la prefactura del SC que corresponda.` });
+    await cargar();
+  };
+
+  const agregarPrefactura = async (f, scElegido) => {
+    const c = cobros[clave(f)];
+    if (!c) return;
+    const scDest = scElegido || f.sc;
+    const notaSC = scDest !== f.sc ? ` · corresponde a ${f.sc}, cobrado en ${scDest}` : "";
+    setGuardando(clave(f)); setMsg(null);
+    try {
+      const semRuta = semanaBrainDe(f.fecha);
+      const { data: res, error } = await sb.rpc("fn_agregar_cobro_prefactura", {
+        p_semana: semRuta, p_empresa: f.empresa, p_sc: scDest,
+        p_linea: {
+          _id: codigo(f),
+          origen: "ajuste", es_manual: true, service_center_id: scDest,
+          fecha: f.fecha, placa: f.placa, id_ruta: "—",
+          driver_name: `Cancelación · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}${notaSC}`,
+          monto: Math.abs(Number(c.monto || 0)), es_no_pago: false, tiene_auxiliar: false,
+          km_real_meli: null, bonificacion_nombre: null, bonificacion_pct: 0,
+          tiene_bonificacion: false, monto_bonificacion: 0, motivo_no_pago: null,
+        },
+      });
+      if (error) throw error;
+      if (res?.ok) {
+        await sb.from("cobros_cancelacion_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
+        setMsg({ ok: true, txt: `Cancelación del ${f.fecha} · ${f.placa} agregado a la prefactura de ${f.empresa}, semana ${semRuta}. En el portal se sigue viendo una sola vez, en su día.` });
+      } else if (res?.motivo === "enviada") {
+        setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
+      } else if (res?.motivo === "en_otra") {
+        setMsg({ ok: false, txt: `Esa cancelación ya está en la prefactura de ${res.empresa} · ${res.sc} · semana ${res.semana}. Para cambiarlo de SC, usa el botón SC en Conciliación.` });
+      } else {
+        // La prefactura todavía está "Sin generar": se crea en borrador con la
+        // vista previa de Conciliación más este cancelación (igual que el PNR).
+        const linea = {
+          _id: codigo(f),
+          origen: "ajuste", es_manual: true, service_center_id: scDest,
+          fecha: f.fecha, placa: f.placa, id_ruta: "—",
+          driver_name: `Cancelación · ${f.placa}${f.noshow_justificacion ? " · " + f.noshow_justificacion : ""}${notaSC}`,
+          monto: Math.abs(Number(c.monto || 0)), es_no_pago: false, tiene_auxiliar: false,
+          km_real_meli: null, bonificacion_nombre: null, bonificacion_pct: 0,
+          tiene_bonificacion: false, monto_bonificacion: 0, motivo_no_pago: null,
+        };
+        const r = await agregarLineasConciliacion({
+          semana: semRuta, empresa: f.empresa, sc: scDest, lineas: [linea], quien,
+          origenLinea: "cancelacion",
+          motivoDe: (l) => `Cancelación del ${f.fecha} · ${f.placa} por ${money(Math.abs(l.monto))}`,
+        });
+        if (r.agregadas) {
+          await sb.from("cobros_cancelacion_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
+          setMsg({ ok: true, txt: `Cancelación del ${f.fecha} · ${f.placa} agregado a la prefactura de ${f.empresa}, semana ${semRuta}. Ya se ve en la vista previa de Conciliación y en el PDF; la prefactura quedó en borrador.` });
+        } else if (r.motivo === "enviada") {
+          setMsg({ ok: false, txt: `La prefactura de ${f.empresa} de la semana ${semRuta} ya se envió. Para agregarlo hay que reabrirla en Conciliación.` });
+        } else if (r.motivo === "en_otra") {
+          setMsg({ ok: false, txt: `Esa cancelación ya está en otra prefactura (${r.donde}). Para cambiarlo de SC, usa el botón SC en Conciliación.` });
+        } else {
+          await sb.from("cobros_cancelacion_mx").update({ aplicado_semana: String(semRuta) }).eq("id", c.id);
+          setMsg({ ok: true, txt: `Esa cancelación ya estaba en la prefactura de ${f.empresa}, semana ${semRuta}. No se repitió.` });
+        }
+      }
+      await cargar();
+    } catch (e) { setMsg({ ok: false, txt: "No se pudo agregar a la prefactura: " + (e.message || e) }); }
+    setGuardando(null);
+  };
+
+  // ── Eliminar (solo el analista, con motivo). No se borra: queda marcado. ──
+  const eliminar = async (f) => {
+    const c = cobros[clave(f)];
+    if (!c) return;
+    const motivo = window.prompt(
+      `Eliminar la cancelación del ${f.fecha}\n\n${f.empresa || "sin empresa"} · ${f.placa} · ${money(c.monto)}\n\n` +
+      `Sale del portal del tercero${c.aplicado_semana ? " y de su prefactura" : ""}.\n` +
+      `¿Por qué se elimina? Es obligatorio y queda registrado con tu nombre, el día y la hora.`, "");
+    if (motivo === null) return;
+    if (!String(motivo).trim()) { setMsg({ ok: false, txt: "Hay que escribir el motivo. No se eliminó nada." }); return; }
+    setGuardando(clave(f)); setMsg(null);
+    try {
+      let avisoPref = "";
+      if (c.aplicado_semana) {
+        const { data: res, error } = await sb.rpc("fn_quitar_cobro_prefactura", {
+          p_semana: Number(c.aplicado_semana), p_empresa: f.empresa, p_sc: f.sc,
+          p_id: codigo(f),
+        });
+        // Prefacturas antiguas: la línea puede tener el código sin ruta
+        if (!error && res && res.ok === false && res.motivo !== "enviada" && f.travel_id) {
+          const r2 = await sb.rpc("fn_quitar_cobro_prefactura", {
+            p_semana: Number(c.aplicado_semana), p_empresa: f.empresa, p_sc: f.sc,
+            p_id: `cancel|${claveAntigua(f)}`,
+          });
+          if (!r2.error && r2.data && r2.data.ok !== false) { res.ok = true; }
+        }
+        if (error || (res && res.ok === false)) {
+          avisoPref = ` ⚠️ OJO: no se pudo sacar de la prefactura de la semana ${c.aplicado_semana}` +
+            ((res && res.motivo === "enviada") ? " porque ya se envió al tercero: corresponde REEMBOLSARLE ese monto." : `: ${(error && error.message) || (res && res.motivo) || "error"}. Revísalo en Conciliación.`);
+        } else {
+          avisoPref = ` También salió de la prefactura de la semana ${c.aplicado_semana}.`;
+        }
+      }
+      const { error: eU } = await sb.from("cobros_cancelacion_mx").update({
+        estado: "eliminado", eliminado_por: quien, eliminado_at: new Date().toISOString(),
+        eliminado_motivo: String(motivo).trim(),
+      }).eq("id", c.id);
+      if (eU) throw eU;
+      setMsg({ ok: !avisoPref.includes("OJO"), txt: `Cancelación del ${f.fecha} · ${f.placa} eliminado. Ya no se ve en el portal.${avisoPref}` });
+      await cargar();
+    } catch (e) { setMsg({ ok: false, txt: "No se pudo eliminar: " + (e.message || e) }); }
+    setGuardando(null);
+  };
+
+  // ── Publicar a mano: solo para los que no pudieron publicarse solos ──
+  const publicarManual = async (f) => {
+    if (!f.tercero_id) { setMsg({ ok: false, txt: `La placa ${f.placa} no tiene empresa. Pídele al supervisor que la complete en la Bitácora.` }); return; }
+    const m = window.prompt(
+      `Publicar a mano la cancelación\n\n${f.empresa}\n${f.placa} · ${f.sc} · ${f.fecha}\n\n` +
+      (f.monto_tarifa != null ? `Monto calculado: ${money(f.monto_tarifa)} (${f.tarifa_fuente}).\n` : `No hay monto calculado: ${f.tarifa_fuente || "falta un dato"}.\n`) +
+      `Monto a pagar:`, f.monto_tarifa != null ? String(f.monto_tarifa) : "");
+    if (m === null) return;
+    const monto = Number(String(m).replace(/[^\d.\-]/g, ""));
+    if (!isFinite(monto) || monto <= 0) { setMsg({ ok: false, txt: "Monto inválido." }); return; }
+    setGuardando(clave(f)); setMsg(null);
+    try {
+      // Llave día + SC + placa + ruta (30-nov-2026): se busca y se actualiza o se crea.
+      const fila = {
+        fecha: f.fecha, service_center: f.sc, placa: f.placa, travel_id: f.travel_id || null,
+        tercero_id: f.tercero_id, empresa_nombre: f.empresa,
+        monto, semana: String(semanaBrainDe(f.fecha)), estado: "enviado",
+        justificacion: f.noshow_justificacion, asignado_por: quien, origen: "manual",
+        tipo_ruta: f.tipo_ruta || null, vehiculo: f.vehiculo || null,
+        tarifa_0_100: f.tarifa_0_100 ?? null, porcentaje: f.porcentaje ?? null,
+      };
+      let q = sb.from("cobros_cancelacion_mx").select("id").eq("fecha", f.fecha).eq("service_center", f.sc).eq("placa", f.placa);
+      q = f.travel_id ? q.eq("travel_id", f.travel_id) : q.is("travel_id", null);
+      const { data: ya } = await q.maybeSingle();
+      const { error } = ya
+        ? await sb.from("cobros_cancelacion_mx").update(fila).eq("id", ya.id)
+        : await sb.from("cobros_cancelacion_mx").insert(fila);
+      if (error) throw error;
+      avisarPortal("cobro", { tercero_id: f.tercero_id, sc: f.sc });
+      setMsg({ ok: true, txt: `Cancelación del ${f.fecha} publicada a ${f.empresa} · ${money(monto)}. Para pagarla en la prefactura, usa "Agregar a prefactura".` });
+      await cargar();
+    } catch (e) { setMsg({ ok: false, txt: "No se pudo publicar: " + (e.message || e) }); }
+    setGuardando(null);
+  };
+
+  // Semana elegida, agrupada por día.
+  const deSemana = useMemo(() => (filas || []).filter(f => semanaBrainDe(f.fecha) === semSel), [filas, semSel]);
+  const visibles = useMemo(() => deSemana.filter(f => {
+    const e = estadoDe(f);
+    if (filtro === "todos") return true;   // igual que PNR: los eliminados se ven (atenuados) para poder restaurarlos
+    return e === filtro;
+  }), [deSemana, filtro, cobros]);
+  const porDia = useMemo(() => {
+    const g = {};
+    for (const f of visibles) (g[f.fecha] = g[f.fecha] || []).push(f);
+    return Object.entries(g).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [visibles]);
+
+  const cuenta = useMemo(() => {
+    const r = { en_portal: 0, en_prefactura: 0, pendiente: 0, eliminado: 0, montoPortal: 0, montoPref: 0 };
+    for (const f of deSemana) {
+      const e = estadoDe(f); r[e]++;
+      const c = cobros[clave(f)];
+      if (e === "en_portal") r.montoPortal += Number(c?.monto || 0);
+      if (e === "en_prefactura") r.montoPref += Number(c?.monto || 0);
+    }
+    return r;
+  }, [deSemana, cobros]);
+
+  const th = { textAlign: "left", padding: "8px 10px", fontSize: 10, fontWeight: 700, color: "#64748b", background: "#f8fafc", textTransform: "uppercase", letterSpacing: .4, whiteSpace: "nowrap" };
+  const td = { padding: "8px 10px", fontSize: 11.5, borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
+  const chip = (bg, fg, txt) => (
+    <span style={{ display: "inline-block", fontSize: 9.5, fontWeight: 800, background: bg, color: fg, borderRadius: 10, padding: "2px 9px", whiteSpace: "nowrap" }}>{txt}</span>
+  );
+  const btn = (color, bg) => ({ padding: "4px 10px", fontSize: 10, fontWeight: 700, borderRadius: 6, border: `1px solid ${color}`, background: bg, color, cursor: "pointer", whiteSpace: "nowrap" });
+
+  const FILTROS = [
+    ["todos", "Todos", deSemana.length],
+    ["en_portal", "En portal · falta prefactura", cuenta.en_portal],
+    ["en_prefactura", "En prefactura", cuenta.en_prefactura],
+    ["pendiente", "No se publicaron", cuenta.pendiente],
+    ["eliminado", "Eliminados", cuenta.eliminado],
+  ];
+
+  return (
+    <div style={{ padding: 24 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+        <div style={{ flex: 1, minWidth: 280 }}>
+          <div style={{ fontSize: 17, fontWeight: 700, color: "#002E5D" }}>Cancelaciones</div>
+          <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 2, maxWidth: 720, lineHeight: 1.5 }}>
+            Lo que el supervisor declara como cancelación en la Bitácora se publica solo en el portal del tercero como un PAGO a su favor:
+            tarifa de 0 a 100 km del vehículo × 75 % si es SDD o × 40 % si es SPOT. A la prefactura entra solo cuando tú la agregas. Si fue un error, elimínala con su motivo.
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button onClick={() => setSemSel(s => s - 1)} style={btn("#002E5D", "#fff")}>‹</button>
+          <div style={{ textAlign: "center", minWidth: 90 }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#002E5D" }}>Semana {semSel}</div>
+            {semSel === semanaBrainHoy() && <div style={{ fontSize: 9.5, color: "#16a34a", fontWeight: 700 }}>en curso</div>}
+          </div>
+          <button onClick={() => setSemSel(s => s + 1)} style={btn("#002E5D", "#fff")}>›</button>
+          <button onClick={cargar} style={{ ...btn("#002E5D", "#fff"), marginLeft: 6 }}>↻ Actualizar</button>
+        </div>
+      </div>
+
+      {msg && (
+        <div style={{ background: msg.ok ? "#f0fdf4" : "#fef2f2", color: msg.ok ? "#166534" : "#991b1b",
+          border: `1px solid ${msg.ok ? "#86efac" : "#fca5a5"}`, borderRadius: 8,
+          padding: "10px 12px", fontSize: 12.5, marginBottom: 12 }}>{msg.txt}</div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
+        {[
+          ["En el portal, falta prefactura", cuenta.en_portal, money(cuenta.montoPortal), "#b45309"],
+          ["Ya en prefactura", cuenta.en_prefactura, money(cuenta.montoPref), "#166534"],
+          ["No se publicaron solos", cuenta.pendiente, "revisar dato del supervisor", "#991b1b"],
+          ["Eliminados", cuenta.eliminado, "no se cobran", "#64748b"],
+        ].map(([t, n, s, col]) => (
+          <div key={t} style={{ background: "#fff", border: "1px solid #e4e7ec", borderRadius: 10, padding: "10px 12px" }}>
+            <div style={{ fontSize: 10.5, color: "#64748b", fontWeight: 700 }}>{t}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: col }}>{n}</div>
+            <div style={{ fontSize: 10.5, color: "#94a3b8" }}>{s}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        {FILTROS.map(([id, l, n]) => (
+          <button key={id} onClick={() => setFiltro(id)}
+            style={{ padding: "6px 14px", borderRadius: 16, fontSize: 11.5, fontWeight: 700, cursor: "pointer",
+              border: `1px solid ${filtro === id ? "#002E5D" : "#e4e7ec"}`,
+              background: filtro === id ? "#002E5D" : "#fff", color: filtro === id ? "#fff" : "#64748b" }}>{l} ({n})</button>
+        ))}
+      </div>
+
+      {filas === null ? (
+        <div style={{ padding: 40, textAlign: "center", color: "#94a3b8", fontSize: 13 }}>Cargando…</div>
+      ) : porDia.length === 0 ? (
+        <div style={{ background: "#fff", border: "1px solid #e4e7ec", borderRadius: 10, padding: 36, textAlign: "center", color: "#94a3b8", fontSize: 13 }}>
+          No hay cancelaciones en esta vista para la semana {semSel}.
+        </div>
+      ) : porDia.map(([dia, fs]) => {
+        const totDia = fs.filter(f => estadoDe(f) !== "eliminado")
+          .reduce((s, f) => s + Number((cobros[clave(f)] || {}).monto || f.monto_tarifa || 0), 0);
+        return (
+          <div key={dia} style={{ background: "#fff", border: "1px solid #e4e7ec", borderRadius: 10, overflow: "auto", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: "#f8fafc", borderBottom: "1px solid #e4e7ec" }}>
+              <span style={{ fontSize: 13, fontWeight: 800, color: "#002E5D", textTransform: "capitalize" }}>{diaLargo(dia)}</span>
+              <span style={{ fontSize: 11, color: "#64748b" }}>{fs.length} cancelación(es)</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 800, color: "#166534" }}>+{money(totDia)}</span>
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>
+                <th style={th}>SC</th><th style={th}>Placa</th><th style={th}>Empresa</th>
+                <th style={th}>Tipo · vehículo</th><th style={th}>Justificación</th>
+                <th style={{ ...th, textAlign: "right" }}>Monto</th>
+                <th style={th}>Estado</th>
+                <th style={{ ...th, textAlign: "right" }}>Acciones</th>
+              </tr></thead>
+              <tbody>
+                {fs.map(f => {
+                  const c = cobros[clave(f)];
+                  const e = estadoDe(f);
+                  const ocupado = guardando === clave(f);
+                  const monto = c ? Number(c.monto || 0) : f.monto_tarifa;
+                  return (
+                    <tr key={clave(f)} style={{ background: e === "eliminado" ? "#f8fafc" : e === "en_prefactura" ? "#f0fdf4" : "#fff", opacity: e === "eliminado" ? .7 : 1 }}>
+                      <td style={{ ...td, color: "#64748b" }}>{f.sc}</td>
+                      <td style={{ ...td, fontWeight: 700, color: "#002E5D", whiteSpace: "nowrap" }}>{f.placa}</td>
+                      <td style={{ ...td, color: f.empresa ? "#334155" : "#b45309", fontWeight: f.empresa ? 400 : 700 }}>
+                        {f.empresa || "⚠️ sin empresa"}
+                      </td>
+                      <td style={{ ...td, color: "#64748b", whiteSpace: "nowrap" }}>
+                        {f.tipo_ruta || "—"} · {f.vehiculo || "—"}
+                        {f.tarifa_0_100 != null && <div style={{ fontSize: 9.5, color: "#94a3b8" }}>tarifa {money(f.tarifa_0_100)} × {f.porcentaje != null ? Math.round(Number(f.porcentaje) * 100) + "%" : "—"}</div>}
+                      </td>
+                      <td style={{ ...td, color: "#94a3b8", fontSize: 11, maxWidth: 260 }}>{f.noshow_justificacion || "—"}</td>
+                      <td style={{ ...td, textAlign: "right", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: monto ? "#166534" : "#cbd5e1", whiteSpace: "nowrap" }}>
+                        {monto ? "+" + money(monto) : "sin monto"}
                       </td>
                       <td style={td}>
                         {e === "en_portal" && (<>

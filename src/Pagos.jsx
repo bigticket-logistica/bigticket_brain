@@ -3494,7 +3494,7 @@ function ConciliacionTercerosMX({ usuario }) {
   // Código oficial de un cobro (PNR o no show) en una línea de prefactura
   const codigoCobroDe = (linea) => {
     const id = String((linea && linea._id) || "");
-    if (id.startsWith("noshow|") || id.startsWith("pnr|")) return id;
+    if (id.startsWith("noshow|") || id.startsWith("pnr|") || id.startsWith("cancel|")) return id;
     if (linea && linea.origen === "pnr" && linea.pnr_case_id) return `pnr|${linea.pnr_case_id}`;
     return null;
   };
@@ -3507,8 +3507,8 @@ function ConciliacionTercerosMX({ usuario }) {
     if (codCobro) {
       if (!motivo.trim()) { alert("Para un cobro el motivo es obligatorio."); return; }
       accionCobro = window.confirm(
-        `Esta línea es un cobro (${codCobro.startsWith("pnr|") ? "PNR" : "no show"}).\n\n` +
-        `ACEPTAR = ELIMINAR el cobro: no se cobra y queda como Eliminado en Cobros (se puede restaurar).\n` +
+        `Esta línea es ${codCobro.startsWith("pnr|") ? "un cobro (PNR)" : codCobro.startsWith("cancel|") ? "un pago por cancelación" : "un cobro (no show)"}.\n\n` +
+        `ACEPTAR = ELIMINARLO: no se aplica y queda como Eliminado en Cobros (se puede restaurar).\n` +
         `CANCELAR = solo QUITARLO de esta prefactura: vuelve a Cobros como publicado, para agregarlo en otro SC.`
       ) ? "eliminar" : "quitar";
     }
