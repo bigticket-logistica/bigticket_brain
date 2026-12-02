@@ -419,6 +419,8 @@ const ACTA_FOTOS_VEH = [["foto_frontal", "FRONTAL"], ["foto_posterior", "POSTERI
 const ACTA_FOTOS_DOC = [["doc_permiso", "PERMISO DE CIRCULACIÓN"], ["doc_soap", "SEGURO OBLIGATORIO"], ["doc_revision", "HOMOLOGACIÓN / REV. TÉCNICA"]];
 const ACTA_DOCS = [["doc_permiso", "permiso", "Permiso de circulación"], ["doc_soap", "soap", "Seguro obligatorio (SOAP)"], ["doc_revision", "rt", "Revisión técnica / homologación"]];
 const fdx = (v) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? `${v.slice(8, 10)}-${v.slice(5, 7)}-${v.slice(0, 4)}` : v || "");
+// Fecha en formato dd-mm-aaaa (acepta «2026-12-01» o una marca de tiempo)
+const fechaCL = (v) => fdx(fechaCLde(v));
 const etiquetaInv = (t) => String(t || "").replace(/^¿\s*(Posee\s+)?/i, "").replace(/\?$/, "").replace(/\s+funciona$/i, "").replace(/^\w/, (c) => c.toUpperCase());
 const valorInv = (v) => (v === "Sí" || v === "Óptimo" ? "Sí" : v === "No" || v === "Deficiente" ? "No" : v === "No aplica" || v === "No tiene" ? "N/A" : v || "—");
 async function aDataUrl(path) {
