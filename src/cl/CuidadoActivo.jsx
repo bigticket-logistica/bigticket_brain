@@ -5016,53 +5016,77 @@ function MantCombModelos({ quien }) {
   );
 }
 
-// Km no operativos (Adriana 27-11): diciembre marcha blanca; desde kmno_desde, avisos y al (avisos + 1) multa
+// Km no operativos (plantillas de Adriana, 02-12-2026): cada día con km fuera de la operación queda pendiente; el supervisor
+// (bitácora) o Cuidado de Activo (aquí) lo justifica (Correo 2) o lo confirma (Correo 3 con su costo). A las 48 h se confirma solo.
+// La 3.ª confirmada del mes envía la reiteración (Correo 5). Diciembre: marcha blanca (informativo, sin descuento).
 function KmNoOperativos({ mes, quien }) {
   const [filas, setFilas] = useState(null);
-  const [cfg, setCfg] = useState({});
-  const [f, setF] = useState({ texto: "", tipo: "" });
+  const [motivos, setMotivos] = useState([]);
+  const [f, setF] = useState({ texto: "", estado: "" });
+  const [abierto, setAbierto] = useState(null), [mot, setMot] = useState(""), [msg, setMsg] = useState("");
   const cargar = async () => {
-    const [e, c] = await Promise.all([api(`ca_kmno_eventos_cl?fecha=gte.${mes}-01&fecha=lt.${sumarDias(`${mes}-01`, 32).slice(0, 7)}-01&select=*&order=fecha.desc,patente&limit=3000`),
-      api("ca_config_cl?clave=like.kmno_*&select=clave,valor")]);
-    setFilas(e || []); setCfg(Object.fromEntries((c || []).map((x) => [x.clave, x.valor])));
+    const hasta = sumarDias(`${mes}-01`, 32).slice(0, 7) + "-01";
+    const [e, m] = await Promise.all([api(`ca_kmno_eventos_cl?fecha=gte.${mes}-01&fecha=lt.${hasta}&select=*&order=fecha.desc,patente&limit=3000`), rpc("fn_kmno_motivos").catch(() => [])]);
+    setFilas(e || []); setMotivos(m || []);
   };
   useEffect(() => { cargar().catch(() => setFilas([])); }, [mes]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (filas === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
-  const avisos = parseInt(cfg.kmno_avisos || "3", 10) || 3;
-  // En marcha blanca se muestra qué habría sido cada vez (n-ésima del mes por patente o empresa, según el mantenedor)
-  const clave = (x) => (cfg.kmno_por === "empresa" ? String(x.rut || x.empresa || x.patente) : x.patente);
-  const orden = {}, cuenta = {};
-  [...filas].filter((x) => !x.anulado).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).forEach((x) => { const k = clave(x); cuenta[k] = (cuenta[k] || 0) + 1; orden[x.id] = cuenta[k]; });
-  const habria = (x) => (x.tipo !== "marcha_blanca" ? x.tipo : (orden[x.id] || 0) <= avisos ? "aviso" : "multa");
-  const vis = filas.filter((x) => (!f.tipo || habria(x) === f.tipo) && (!f.texto || `${x.patente} ${x.empresa || ""}`.toLowerCase().includes(f.texto.toLowerCase())));
-  const anular = async (x) => { const nota = window.prompt("¿Por qué se anula? (por ejemplo, el tercero demostró que eran km operativos)"); if (!nota) return; try { await rpc("fn_kmno_anular", { p_id: x.id, p_nota: nota, p_por: quien }); cargar(); } catch (e) { alert(e.message); } };
-  const nMulta = filas.filter((x) => !x.anulado && habria(x) === "multa").length, nAviso = filas.filter((x) => !x.anulado && habria(x) === "aviso").length;
-  const marcha = filas.some((x) => x.tipo === "marcha_blanca");
+  const resolver = async (x, just) => {
+    if (just && !mot) { setMsg("Elige el motivo."); return; }
+    if (!just && !window.confirm(`¿Confirmar los ${Math.round(x.km_fuera)} km no operativos de la ${x.patente} del ${fechaCL(x.fecha)}? Se avisa al transportista con el costo.`)) return;
+    try { const r = await rpc("fn_kmno_resolver", { p_evento: x.id, p_justificada: just, p_motivo: just ? mot : null, p_nota: null, p_por: quien }); setMsg("✓ " + r); setAbierto(null); setMot(""); cargar(); } catch (e) { setMsg(e.message); }
+  };
+  const anular = async (x) => { const nota = window.prompt("¿Por qué se anula? (por ejemplo, error de datos)"); if (!nota) return; try { await rpc("fn_kmno_anular", { p_id: x.id, p_nota: nota, p_por: quien }); cargar(); } catch (e) { alert(e.message); } };
+  const act = filas.filter((x) => !x.anulado);
+  const cuenta = (e) => act.filter((x) => x.estado === e).length;
+  const totConf = act.filter((x) => x.estado === "confirmada").reduce((t, x) => t + Number(x.monto_total || 0), 0);
+  const vis = filas.filter((x) => (!f.estado || (f.estado === "anulado" ? x.anulado : !x.anulado && x.estado === f.estado)) && (!f.texto || `${x.patente} ${x.empresa || ""}`.toLowerCase().includes(f.texto.toLowerCase())));
   const celda = { padding: "7px 8px", borderBottom: `1px solid ${C.borde}`, fontSize: 12.5 };
+  const est = (x) => x.anulado ? chip("Anulado", C.fondo, C.tenue)
+    : x.estado === "pendiente" ? chip("Pendiente", C.ambarT, C.ambar)
+    : x.estado === "justificada" ? chip("Justificada", C.verdeT, C.verde)
+    : chip(`Confirmada${x.n_confirmada ? ` · ${x.n_confirmada}.ª` : ""}${x.tipo === "multa" ? " · sanción" : ""}`, C.rojoT, C.rojo);
   return (
     <div>
-      <div style={{ background: marcha ? C.ambarT : C.fondo, border: `1px solid ${marcha ? C.ambar : C.borde}`, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
-        {marcha ? <><b style={{ color: C.ambar }}>Marcha blanca:</b> estos días se registran sin aviso ni multa. Avisos y multas rigen desde el {fechaCL(cfg.kmno_desde || "2027-01-01")}. La columna «Sería» muestra qué habría pasado.</>
-          : <>Desde el {fechaCL(cfg.kmno_desde || "2027-01-01")}: {avisos} avisos {cfg.kmno_reinicio === "nunca" ? "" : "por mes "}y desde el {avisos + 1}.º, multa (falta N.º {cfg.kmno_falta || "14"} del Anexo III), contados por {cfg.kmno_por === "empresa" ? "empresa" : "patente"}.</>}
-        {" "}Cuenta un día con {cfg.kmno_min_km || "20"} km o más fuera de la operación (km GPS − ruta − traslado − adicionales). Todo editable en Mantenedor › Cuidado de Activo › Combustible.
+      <div style={{ background: C.ambarT, border: `1px solid ${C.ambar}`, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
+        Cada día con km por sobre los operativos (ruta de Logistic + traslado domicilio–site ida y vuelta + adicionales autorizados) queda <b>pendiente</b>: el supervisor lo justifica en su bitácora o lo confirma; a las 48 h se confirma solo. El costo = combustible (rendimiento con 2 % de degradación por año, precio Copec del mes) + $50 por km de mantención. <b>Diciembre es marcha blanca:</b> se informa sin descuento. Los correos al transportista y al supervisor salen desde cuidadoactivos@bigticket.cl.
       </div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
-        <span style={{ fontWeight: 800, color: C.ambar }}>{nAviso} aviso(s)</span><span style={{ fontWeight: 800, color: C.rojo }}>{nMulta} multa(s){marcha ? " (simuladas)" : ""}</span>
+      {msg && <div style={{ fontWeight: 700, color: msg.startsWith("✓") ? C.verde : C.rojo, marginBottom: 8 }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+        <span style={{ fontWeight: 800, color: C.ambar }}>{cuenta("pendiente")} pendiente(s)</span>
+        <span style={{ fontWeight: 800, color: C.verde }}>{cuenta("justificada")} justificada(s)</span>
+        <span style={{ fontWeight: 800, color: C.rojo }}>{cuenta("confirmada")} confirmada(s) · {pesos(totConf)}</span>
         <input style={{ ...inp, minWidth: 200 }} placeholder="Patente o empresa" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
-        <select style={inp} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}><option value="">Todos</option><option value="aviso">Avisos</option><option value="multa">Multas</option></select>
+        <select style={inp} value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}>
+          <option value="">Todos</option><option value="pendiente">Pendientes</option><option value="justificada">Justificadas</option><option value="confirmada">Confirmadas</option><option value="anulado">Anulados</option>
+        </select>
       </div>
       <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1000 }}>
-          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Fecha", "Patente", "Empresa", "Km GPS", "Ruta", "Traslado", "Adicionales", "Km fuera", "Vez", marcha ? "Sería" : "Resultado", ""].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
-          <tbody>{vis.length === 0 ? <tr><td colSpan={11} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Sin días con km fuera de la operación en este mes.</td></tr> : vis.map((x) => { const h = habria(x); return (
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1050 }}>
+          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Fecha", "Patente", "Empresa", "Km GPS", "Km operativos", "Km no operativos", "Costo", "Estado", ""].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
+          <tbody>{vis.length === 0 ? <tr><td colSpan={9} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Sin días en este filtro.</td></tr> : vis.map((x) => (
             <tr key={x.id} style={{ opacity: x.anulado ? 0.45 : 1 }}>
               <td style={celda}>{fechaCL(x.fecha)}</td><td style={celda}><PatLink p={x.patente} /></td><td style={celda}>{x.empresa || "—"}</td>
-              <td style={celda}>{Math.round(x.km_geotab)}</td><td style={celda}>{Math.round(x.km_ruta)}</td><td style={celda}>{Math.round(x.km_traslado)}</td><td style={celda}>{x.km_adic ? Math.round(x.km_adic) : "—"}</td>
+              <td style={celda}>{Math.round(x.km_geotab)}</td>
+              <td style={celda} title={`Ruta ${Math.round(x.km_ruta)} + traslado ${Math.round(x.km_traslado)} + adicionales ${Math.round(x.km_adic || 0)}`}>{Math.round(x.km_cubiertos)}</td>
               <td style={{ ...celda, fontWeight: 800, color: C.ambar }}>{Math.round(x.km_fuera)}</td>
-              <td style={celda}>{x.n || orden[x.id] || "—"}</td>
-              <td style={celda}>{x.anulado ? <span title={x.anulado_nota}>Anulado</span> : chip(h === "multa" ? `Multa${x.tipo === "marcha_blanca" ? " (simulada)" : ""}` : `Aviso${x.tipo === "marcha_blanca" ? " (simulado)" : ""}`, h === "multa" ? C.rojoT : C.ambarT, h === "multa" ? C.rojo : C.ambar)}{x.avisado_at && <div style={{ fontSize: 11, color: C.tenue }}>avisado {fh(x.avisado_at)}</div>}</td>
-              <td style={celda}>{!x.anulado && <a style={{ cursor: "pointer", color: C.navy, fontSize: 12 }} onClick={() => anular(x)}>Anular</a>}</td>
-            </tr>); })}</tbody>
+              <td style={celda} title={x.litros ? `${x.litros} lt × ${pesos(x.precio_litro)} + mantención ${pesos(x.monto_mantencion)}` : ""}>{x.monto_total != null ? pesos(x.monto_total) : "—"}</td>
+              <td style={celda}>{est(x)}{x.motivo && <div style={{ fontSize: 11, color: C.tenue }}>{x.motivo}</div>}{x.resuelto_por && <div style={{ fontSize: 11, color: C.tenue }}>{x.resuelto_por}</div>}</td>
+              <td style={{ ...celda, whiteSpace: "nowrap" }}>
+                {!x.anulado && x.estado === "pendiente" && (abierto === x.id ? (
+                  <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                    <select style={{ ...inp, padding: "3px 6px" }} value={mot} onChange={(e) => setMot(e.target.value)}><option value="">Motivo…</option>{motivos.map((m) => <option key={m}>{m}</option>)}</select>
+                    <a style={{ cursor: "pointer", color: C.verde, fontWeight: 700 }} onClick={() => resolver(x, true)}>Guardar</a>
+                    <a style={{ cursor: "pointer", color: C.tenue }} onClick={() => { setAbierto(null); setMot(""); }}>Cancelar</a>
+                  </span>
+                ) : (
+                  <span style={{ display: "inline-flex", gap: 10 }}>
+                    <a style={{ cursor: "pointer", color: C.verde, fontSize: 12 }} onClick={() => { setAbierto(x.id); setMsg(""); }}>Justificar</a>
+                    <a style={{ cursor: "pointer", color: C.rojo, fontSize: 12 }} onClick={() => resolver(x, false)}>Confirmar</a>
+                  </span>))}
+                {!x.anulado && <a style={{ cursor: "pointer", color: C.navy, fontSize: 12, marginLeft: 10 }} onClick={() => anular(x)}>Anular</a>}
+              </td>
+            </tr>))}</tbody>
         </table>
       </div>
     </div>
