@@ -5120,6 +5120,69 @@ function MantKmNo({ quien }) {
   );
 }
 
+// Km no operativos · correos (paso 3): modo prueba/activo, destinatarios de prueba, plantillas editables y correos enviados
+const VARS_KMNO = "{patente} {fecha} {empresa} {supervisor} {km_ruta} {km_traslado} {km_adicionales} {km_operativos} {km_recorridos} {km_no_operativos} {motivo} {litros} {precio_litro} {monto_combustible} {costo_mantencion_km} {monto_mantencion} {monto_total} {n_desviacion} {sancion_anexo} {mes} {parrafo_etapa} · resumen: {n_cargas} {litros_mes} {gasto_mes} {km_operativos_mes} {km_recorridos_mes} {n_justificadas} {n_confirmadas} {km_no_operativos_mes} {subvencion_mes} {linea_total}";
+function MantCorreosKmno({ quien }) {
+  const [cfg, setCfg] = useState(null), [pl, setPl] = useState([]), [cola, setCola] = useState([]), [ed, setEd] = useState({}), [msg, setMsg] = useState("");
+  const cargar = async () => {
+    const [c, p, q] = await Promise.all([api("ca_config_cl?clave=in.(kmno_correo_modo,kmno_correo_prueba,correo_ca_remitente,correo_ca_nombre,kmno_bitacora_modo,kmno_bitacora_prueba,kmno_jefatura)&select=clave,valor"),
+      api("ca_correo_plantillas_cl?select=*&order=codigo"), api("ca_correo_cola_cl?select=id,plantilla,para,cc,asunto,estado,error,enviado_a,enviado_at,creado_at&order=id.desc&limit=60")]);
+    setCfg(Object.fromEntries((c || []).map((x) => [x.clave, x.valor]))); setPl(p || []); setCola(q || []);
+  };
+  useEffect(() => { cargar().catch(() => setCfg({})); }, []);
+  if (cfg === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
+  const avisar = (t) => { setMsg(t); setTimeout(() => setMsg(""), 5000); };
+  const gcfg = async (k, v, confirmar) => {
+    if (confirmar && !window.confirm(confirmar)) { cargar(); return; }
+    try { await rpc("fn_ca_mantenedor_guardar", { p_tabla: "ca_config_cl", p_clave: k, p_campo: "valor", p_valor: String(v), p_por: quien }); avisar("✓ Guardado"); cargar(); } catch (e) { avisar(e.message); }
+  };
+  const guardarPl = async (x) => { const d = ed[x.codigo] || {}; try { await rpc("fn_correo_plantilla_guardar", { p_codigo: x.codigo, p_asunto: d.asunto ?? x.asunto, p_cuerpo: d.cuerpo ?? x.cuerpo, p_activo: d.activo ?? x.activo, p_por: quien }); setEd({ ...ed, [x.codigo]: undefined }); avisar(`✓ ${x.nombre}: guardada`); cargar(); } catch (e) { avisar(e.message); } };
+  const probar = async (x) => { try { await rpc("fn_correo_plantilla_probar", { p_codigo: x.codigo }); avisar(`✓ Prueba de «${x.nombre}» enviada a: ${cfg.kmno_correo_prueba}`); setTimeout(cargar, 3000); } catch (e) { avisar(e.message); } };
+  const fila = (t, d, input) => <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 1fr) 2fr", gap: 12, padding: "9px 14px", borderBottom: `1px solid ${C.borde}`, alignItems: "center" }}><div><div style={{ fontWeight: 700, color: C.navy, fontSize: 13 }}>{t}</div><div style={{ fontSize: 11.5, color: C.tenue }}>{d}</div></div><div>{input}</div></div>;
+  const celda = { padding: "6px 8px", borderBottom: `1px solid ${C.borde}`, fontSize: 12 };
+  return (
+    <div>
+      {msg && <div style={{ fontWeight: 700, color: msg.startsWith("✓") ? C.verde : C.rojo, marginBottom: 8 }}>{msg}</div>}
+      <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, marginBottom: 12 }}>
+        {fila("Correos a transportistas y supervisores", "En prueba, todos los correos llegan solo a los destinatarios de prueba, con el destinatario real en el asunto.",
+          <select style={inp} value={cfg.kmno_correo_modo || "prueba"} onChange={(e) => gcfg("kmno_correo_modo", e.target.value, e.target.value === "activo" ? "¿Activar los correos reales? Desde ahora les llegarán a los transportistas, con copia a sus supervisores." : null)}>
+            <option value="prueba">Prueba</option><option value="activo">Activo (reales)</option><option value="apagado">Apagado</option></select>)}
+        {fila("Destinatarios de prueba", "Correos separados por coma.", <input style={{ ...inp, width: "100%", boxSizing: "border-box" }} defaultValue={cfg.kmno_correo_prueba} onBlur={(e) => e.target.value !== cfg.kmno_correo_prueba && gcfg("kmno_correo_prueba", e.target.value)} />)}
+        {fila("Copia en la reiteración (jefatura)", "Correos separados por coma.", <input style={{ ...inp, width: "100%", boxSizing: "border-box" }} defaultValue={cfg.kmno_jefatura} onBlur={(e) => e.target.value !== cfg.kmno_jefatura && gcfg("kmno_jefatura", e.target.value)} />)}
+        {fila("Días en la bitácora del supervisor", "En prueba, solo los ven los usuarios de prueba de la bitácora.",
+          <select style={inp} value={cfg.kmno_bitacora_modo || "prueba"} onChange={(e) => gcfg("kmno_bitacora_modo", e.target.value, e.target.value === "activo" ? "¿Mostrar los días a los supervisores reales en su bitácora?" : null)}>
+            <option value="prueba">Prueba</option><option value="activo">Activo (supervisores)</option><option value="apagado">Apagado</option></select>)}
+        {fila("Remitente", "Verificado en Brevo.", <span style={{ fontSize: 13 }}>{cfg.correo_ca_nombre} &lt;{cfg.correo_ca_remitente}&gt;</span>)}
+      </div>
+      <div style={{ fontWeight: 800, color: C.navy, margin: "6px 0" }}>Plantillas</div>
+      <div style={{ fontSize: 11.5, color: C.tenue, marginBottom: 8 }}>Las palabras entre llaves las completa el sistema: {VARS_KMNO}. «Enviar prueba» la manda solo a los destinatarios de prueba, con el día más reciente.</div>
+      {pl.map((x) => { const d = ed[x.codigo] || {}; const cambio = d.asunto !== undefined || d.cuerpo !== undefined || d.activo !== undefined; return (
+        <div key={x.codigo} style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12, marginBottom: 10, opacity: (d.activo ?? x.activo) ? 1 : 0.6 }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+            <b style={{ color: C.navy }}>{x.nombre}</b><span style={{ flex: 1 }} />
+            <label style={{ fontSize: 12.5, display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={!!(d.activo ?? x.activo)} onChange={(e) => setEd({ ...ed, [x.codigo]: { ...d, activo: e.target.checked } })} /> Activa</label>
+            <button style={btn("sec")} onClick={() => probar(x)}>Enviar prueba</button>
+            <button style={btn()} disabled={!cambio} onClick={() => guardarPl(x)}>Guardar</button>
+          </div>
+          <input style={{ ...inp, width: "100%", boxSizing: "border-box", marginBottom: 6 }} value={d.asunto ?? x.asunto} onChange={(e) => setEd({ ...ed, [x.codigo]: { ...d, asunto: e.target.value } })} />
+          <textarea style={{ ...inp, width: "100%", boxSizing: "border-box", minHeight: 220, fontFamily: "inherit" }} value={d.cuerpo ?? x.cuerpo} onChange={(e) => setEd({ ...ed, [x.codigo]: { ...d, cuerpo: e.target.value } })} />
+          <div style={{ fontSize: 11, color: C.tenue }}>{x.actualizado_por ? `Última edición: ${x.actualizado_por} · ${fh(x.actualizado_at)}` : "Plantilla original de Adriana (02-12-2026)"}</div>
+        </div>); })}
+      <div style={{ fontWeight: 800, color: C.navy, margin: "12px 0 6px" }}>Correos enviados (últimos 60)</div>
+      <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Fecha", "Plantilla", "Asunto", "Para (real)", "Copia (real)", "Enviado a", "Estado"].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
+          <tbody>{cola.length === 0 ? <tr><td colSpan={7} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Todavía no hay correos.</td></tr> : cola.map((c) => (
+            <tr key={c.id}><td style={celda}>{fh(c.enviado_at || c.creado_at)}</td><td style={celda}>{(pl.find((p) => p.codigo === c.plantilla) || {}).nombre || c.plantilla}</td>
+              <td style={{ ...celda, maxWidth: 320 }}>{c.asunto}</td><td style={celda}>{(c.para || []).join(", ")}</td><td style={celda}>{(c.cc || []).join(", ")}</td>
+              <td style={celda}>{c.enviado_a || "—"}</td>
+              <td style={celda}>{c.estado === "enviado" ? chip("Enviado", C.verdeT, C.verde) : c.estado === "error" ? <span title={c.error}>{chip("Error", C.rojoT, C.rojo)}</span> : <span title={c.error || ""}>{chip("Pendiente", C.ambarT, C.ambar)}</span>}</td></tr>))}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function MantCombMotivos({ quien }) {
   const [filas, setFilas] = useState(null);
   const [nuevo, setNuevo] = useState("");
@@ -5726,7 +5789,7 @@ export const CA_MANTENEDORES = [
   ["config", "Parámetros", "General"], ["componentes", "Componentes del gasto", "General"], ["proveedores", "Proveedores", "General"],
   ["multas", "Multas (Anexo III)", "General"], ["configuracion", "Tareas, justificaciones y correos", "General"], ["eventos", "Avisos por evento", "General"],
   ["motivos_otra", "Motivos de «Otra detención»", "General"],
-  ["comb_kmno", "Multa por km no operativos", "Combustible"], ["comb_modelos", "Rendimiento por marca, modelo y año", "Combustible"], ["comb_patentes", "Rendimiento y tope por patente", "Combustible"], ["comb_motivos", "Motivos de km adicionales", "Combustible"],
+  ["comb_kmno", "Multa por km no operativos", "Combustible"], ["comb_correos", "Correos de km no operativos", "Combustible"], ["comb_modelos", "Rendimiento por marca, modelo y año", "Combustible"], ["comb_patentes", "Rendimiento y tope por patente", "Combustible"], ["comb_motivos", "Motivos de km adicionales", "Combustible"],
   ["talleres", "Talleres", "Mantenciones"], ["pautas", "Pautas por modelo", "Mantenciones"], ["vidamod", "Vida útil por modelo", "Mantenciones"],
   ["aud_form", "Formularios de auditoría", "Auditorías"], ["aud_tipos", "Tipos de auditoría", "Auditorías"], ["feriados", "Feriados", "Auditorías"],
   ["fleetup", "Alertas de cámara (español)", "GPS y bitácora"], ["bit_ind", "Indicadores de la bitácora", "GPS y bitácora"],
@@ -5747,6 +5810,7 @@ function MantenedorCA({ vista, quien, rol }) {
     case "comb_patentes": return <MantCombPatentes quien={quien} />;
     case "comb_modelos": return <MantCombModelos quien={quien} />;
     case "comb_kmno": return <MantKmNo quien={quien} />;
+    case "comb_correos": return <MantCorreosKmno quien={quien} />;
     case "comb_motivos": return <MantCombMotivos quien={quien} />;
     case "talleres": return <TalleresMnt quien={quien} />;
     case "pautas": return <PautasMnt quien={quien} />;
