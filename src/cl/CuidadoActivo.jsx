@@ -44,7 +44,26 @@ const CL_URL = "https://hmowsazntdjtsvdfgutn.supabase.co";
 const CL_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhtb3dzYXpudGRqdHN2ZGZndXRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MTc4NzgsImV4cCI6MjEwMDQ5Mzg3OH0.xAJokU0eFhof--d8R4uCRBr2-CJLzC5re0w1IPRqQR8";
 const C = { navy: "#002E5D", naranja: "#FF6600", borde: "#e4e7ec", suave: "#475569", tenue: "#94a3b8", texto: "#1f2937", fondo: "#f4f6f9", rojo: "#9e3b1b", rojoT: "#faece6", verde: "#1f7a5c", verdeT: "#e9f3ef", ambar: "#b8651c", ambarT: "#fdf3e8" };
 
+// Supabase entrega como máximo 1.000 filas por consulta. Si una lectura pide más (limit > 1000), se trae por páginas
+// de 1.000 y se juntan, para que ninguna pantalla muestre datos incompletos sin avisar.
+const MAX_FILAS = 1000;
 async function api(path, o = {}) {
+  const lim = (path.match(/[?&]limit=(\d+)/) || [])[1];
+  if (!o.method && lim && Number(lim) > MAX_FILAS) {
+    const total = Number(lim), base = path.replace(/([?&])limit=\d+&?/, "$1").replace(/[?&]$/, "");
+    const sep = base.includes("?") ? "&" : "?";
+    let todo = [];
+    for (let off = 0; off < total; off += MAX_FILAS) {
+      const pag = await api1(`${base}${sep}offset=${off}&limit=${Math.min(MAX_FILAS, total - off)}`, o);
+      if (!Array.isArray(pag)) return pag;
+      todo = todo.concat(pag);
+      if (pag.length < MAX_FILAS) break;
+    }
+    return todo;
+  }
+  return api1(path, o);
+}
+async function api1(path, o = {}) {
   const r = await fetch(`${CL_URL}/rest/v1/${path}`, {
     method: o.method || "GET",
     headers: { apikey: CL_KEY, Authorization: `Bearer ${CL_KEY}`, "Content-Type": "application/json", ...(o.headers || {}) },
@@ -1844,7 +1863,7 @@ function ProgramaMnt({ quien }) {
   const cargar = () => {
     rpc("fn_mnt_programa_cl").then(setFilas).catch(() => setFilas([]));
     api("ca_mnt_citas_cl?select=*&estado=eq.agendada").then((r) => setCitas(Object.fromEntries((r || []).map((c) => [c.patente, c])))).catch(() => setCitas({}));
-    api("vw_mnt_avisos_cl?select=*&order=creado_at.desc&limit=1000").then((r) => {
+    api("vw_mnt_avisos_cl?select=*&order=creado_at.desc&limit=5000").then((r) => {
       const m = {}; for (const a of r || []) m[`${a.patente}|${a.pauta}`] = a; setAvisos(m);
     }).catch(() => setAvisos({}));
   };
@@ -1986,7 +2005,7 @@ function HistorialMnt({ patente, quien = "brain" }) {
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [nuevo, setNuevo] = useState(null);
-  const cargarH = () => api(`ca_mnt_historial_cl?select=*&patente=eq.${encodeURIComponent(patente)}&order=fecha.desc&limit=1000`).then(setH).catch(() => setH([]));
+  const cargarH = () => api(`ca_mnt_historial_cl?select=*&patente=eq.${encodeURIComponent(patente)}&order=fecha.desc&limit=5000`).then(setH).catch(() => setH([]));
   useEffect(() => { cargarH(); }, [patente]);   // eslint-disable-line react-hooks/exhaustive-deps
   const guardarNuevo = async () => {
     try {
@@ -2548,7 +2567,7 @@ function Reparaciones({ quien }) {
   const [f, setF] = useState({ etapa: "abiertas", texto: "" });
   const [abierta, setAbierta] = useState(null);
   const [nueva, setNueva] = useState(false);
-  const cargar = () => api("ca_rep_solicitudes_cl?select=*&order=id.desc&limit=1000").then(setFilas).catch(() => setFilas([]));
+  const cargar = () => api("ca_rep_solicitudes_cl?select=*&order=id.desc&limit=5000").then(setFilas).catch(() => setFilas([]));
   useEffect(() => { cargar(); }, []);
   const n = (e) => (filas || []).filter((x) => x.etapa === e).length;
   const abiertas = ["solicitada", "cotizando", "para_aprobar", "aprobada", "en_taller"];
@@ -2777,7 +2796,7 @@ function Siniestros({ quien }) {
   const [f, setF] = useState({ estado: "abiertos", texto: "" });
   const [abierta, setAbierta] = useState(null);
   const [nuevo, setNuevo] = useState(false);
-  const cargar = () => api("vw_siniestros_cl?select=*&order=fecha_siniestro.desc&limit=1000").then(setFilas).catch(() => setFilas([]));
+  const cargar = () => api("vw_siniestros_cl?select=*&order=fecha_siniestro.desc&limit=5000").then(setFilas).catch(() => setFilas([]));
   const [importando, setImportando] = useState("");
   // SEGUIMIENTO SINIESTROS de Adriana (hoja BASE). reset = true: borra antes lo importado y no editado a mano.
   const importarSeguimiento = async (file, reset) => {
@@ -4575,7 +4594,7 @@ function OrdenesCompra({ quien }) {
   const [filas, setFilas] = useState(null);
   const [f, setF] = useState({ estado: "", texto: "", desde: "", hasta: "" });
   const [abierta, setAbierta] = useState(() => { const x = ocAbrir; ocAbrir = null; return x; });
-  const cargar = () => api("ca_oc_cl?select=*&order=creado_at.desc&limit=1000").then(setFilas).catch(() => setFilas([]));
+  const cargar = () => api("ca_oc_cl?select=*&order=creado_at.desc&limit=5000").then(setFilas).catch(() => setFilas([]));
   useEffect(() => { cargar(); }, []);
   if (abierta !== null) return <FichaOC id={abierta} quien={quien} onVolver={() => { setAbierta(null); cargar(); }} />;
   if (filas === null) return <div style={{ color: C.tenue }}>Cargando…</div>;

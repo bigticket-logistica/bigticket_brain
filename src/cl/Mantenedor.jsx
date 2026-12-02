@@ -34,7 +34,25 @@ const AMBAR = "#a16207";
 const VERDE = "#0d8043";
 const ROJO = "#b42318";
 
+// Supabase entrega como máximo 1.000 filas por consulta: si una lectura pide más, se trae por páginas y se juntan.
 async function api(path, opciones) {
+  const o = opciones || {};
+  const lim = (path.match(/[?&]limit=(\d+)/) || [])[1];
+  if (!o.method && lim && Number(lim) > 1000) {
+    const total = Number(lim), base = path.replace(/([?&])limit=\d+&?/, "$1").replace(/[?&]$/, "");
+    const sep = base.includes("?") ? "&" : "?";
+    let todo = [];
+    for (let off = 0; off < total; off += 1000) {
+      const pag = await api1(`${base}${sep}offset=${off}&limit=${Math.min(1000, total - off)}`, o);
+      if (!Array.isArray(pag)) return pag;
+      todo = todo.concat(pag);
+      if (pag.length < 1000) break;
+    }
+    return todo;
+  }
+  return api1(path, o);
+}
+async function api1(path, opciones) {
   const o = opciones || {};
   const r = await fetch(`${CL_URL}/rest/v1/${path}`, {
     method: o.method || "GET",
