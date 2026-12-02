@@ -5058,8 +5058,8 @@ function KmNoOperativos({ mes, quien }) {
         <span style={{ fontWeight: 800, color: C.ambar }}>{cuenta("pendiente")} pendiente(s)</span>
         <span style={{ fontWeight: 800, color: C.verde }}>{cuenta("justificada")} justificada(s)</span>
         <span style={{ fontWeight: 800, color: C.rojo }}>{cuenta("confirmada")} confirmada(s) · {pesos(totConf)}</span>
-        <input style={{ ...inp, minWidth: 200 }} placeholder="Patente o empresa" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
-        <select style={inp} value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}>
+        <input style={{ ...inp, width: 220, flex: "0 0 auto" }} placeholder="Patente o empresa" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
+        <select style={{ ...inp, width: 170, flex: "0 0 auto" }} value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}>
           <option value="">Todos</option><option value="pendiente">Pendientes</option><option value="justificada">Justificadas</option><option value="confirmada">Confirmadas</option><option value="anulado">Anulados</option>
         </select>
       </div>
