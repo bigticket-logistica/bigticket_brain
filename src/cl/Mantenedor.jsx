@@ -105,7 +105,7 @@ const CSS = `
 .mj-chip:hover{border-color:${NAVY};color:${NAVY};}
 `;
 
-const MAESTRO_MANT = [["vehiculos", "🚐 Vehículos (maestro único)"], ["empresas", "🏢 Empresas (terceros)"], ["sites", "📍 Sites de carga"], ["glosario", "📖 Glosario del Maestro"], ["cecos", "🏢 CECO y centros MELI"], ["dt", "🚚 Clientes DispatchTrack"], ["reemplazos", "↺ Reemplazos"], ["supervisores", "👤 Supervisores y CECO"], ["lideres", "👥 Líderes y supervisores"], ["colectas", "📦 Centros de colecta"],
+const MAESTRO_MANT = [["vehiculos", "🚐 Vehículos (maestro único)"], ["empresas", "🏢 Empresas (terceros)"], ["sites", "📍 Sites de carga"], ["glosario", "📖 Glosario del Maestro"], ["cecos", "🏢 CECO y centros MELI"], ["dt", "🚚 Clientes DispatchTrack"], ["supervisores", "👤 Supervisores, CECO y reemplazos"], ["lideres", "👥 Líderes y supervisores"], ["colectas", "📦 Centros de colecta"],
   ["justif", "⚖️ Justificación de devoluciones"], ["hitos", "💲 Pago de hitos"], ["categorias", "🏷️ Categorías de observación"]];
 
 export default function ModuloMantenedorCL({ usuario } = {}) {
@@ -146,8 +146,7 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
       {vista === "glosario" && <Glosario />}
       {vista === "cecos" && <CecosCentros quien={quien} />}
       {vista === "dt" && <ClientesDT quien={quien} />}
-      {vista === "reemplazos" && <Reemplazos quien={quien} />}
-      {vista === "supervisores" && <Supervisores quien={quien} />}
+      {(vista === "supervisores" || vista === "reemplazos") && <SupervisoresTodo quien={quien} />}
       {vista === "colectas" && <CentrosColecta quien={quien} />}
       {vista === "justif" && <JustificacionDevoluciones quien={quien} />}
       {vista === "hitos" && <PagoHitos quien={quien} />}
@@ -611,6 +610,77 @@ function Reemplazos({ quien }) {
 }
 
 // ── Supervisores y CECO (antes en Maestro → Vehículos BT) ──────────────────
+// ═══ Supervisores unidos (02-12-2026): una sola fuente = la bitácora (+ reemplazos vigentes) ═══
+// Aquí se editan los CECO de cada supervisor (bitácora y WhatsApp en un paso) y su teléfono de WhatsApp; abajo, los
+// reemplazos. Todo lo usan: las tareas de la bitácora, el Maestro, la ficha del activo, los WhatsApp y Biggy.
+function SupervisoresTodo({ quien }) {
+  const [bit, setBit] = useState(null), [cont, setCont] = useState([]), [hoy, setHoy] = useState([]), [msg, setMsg] = useState(""), [verLista, setVerLista] = useState(false);
+  const cargar = async () => {
+    const [b, c, h] = await Promise.all([
+      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba&order=nombre", []),
+      apiSuave("ca_wa_contactos_cl?tipo=eq.supervisor&select=nombre,correo,telefono,recibe&limit=2000", []),
+      apiSuave("vw_ceco_supervisor_hoy_cl?select=*&order=ceco", []),
+    ]);
+    setBit(b || []); setCont(c || []); setHoy(h || []);
+  };
+  useEffect(() => { cargar(); }, []);
+  const avisar = (t) => { setMsg(t); setTimeout(() => setMsg(""), 4000); };
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  const tel = (email) => (cont.find((c) => c.recibe && String(c.correo || "").toLowerCase() === String(email).toLowerCase()) || {}).telefono || "";
+  const guardarCecos = async (b, texto) => {
+    const l = listaCecos(texto);
+    if (l.join(",") === arr(b.scs_asignados).join(",")) return;
+    try { await rpc("fn_sup_cecos_guardar", { p_email: b.email, p_cecos: l, p_por: quien }); avisar(`✓ ${b.nombre}: CECO guardados (bitácora y WhatsApp)`); await cargar(); } catch (e) { avisar(e.message); }
+  };
+  const guardarTel = async (b, t) => {
+    if (!t.trim() || t.replace(/\D/g, "").endsWith(tel(b.email).slice(-8)) && tel(b.email)) return;
+    try { const r = await rpc("fn_sup_whatsapp_guardar", { p_email: b.email, p_nombre: b.nombre, p_telefono: t, p_por: quien }); avisar(`✓ ${b.nombre}: WhatsApp +${r}`); await cargar(); } catch (e) { avisar(e.message); }
+  };
+  const activo = async (b, v) => {
+    if (!v && !window.confirm(`¿Desactivar a ${b.nombre}? Deja de entrar a la bitácora y de recibir tareas y WhatsApp.`)) return;
+    try { await api(`supervisores_bt?email=eq.${encodeURIComponent(b.email)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ activo: v }) }); avisar("✓ Guardado"); await cargar(); } catch (e) { avisar(e.message); }
+  };
+  if (bit === null) return <div className="mt-card mt-sub">Cargando…</div>;
+  const lista = bit.filter((b) => !b.es_prueba);
+  return (
+    <div>
+      <div className="mt-card">
+        <div style={{ fontWeight: 800, color: NAVY, fontSize: 15 }}>👤 Supervisores y sus CECO</div>
+        <div className="mt-sub">Una sola fuente: lo que se guarda aquí lo usan la bitácora (tareas), el Maestro, la ficha del activo, los WhatsApp y Biggy. El supervisor de una camioneta es siempre el de su CECO. Para una ausencia o urgencia, usa los reemplazos de más abajo: el reemplazante recibe todo mientras dure, y después vuelve solo al titular.</div>
+        {msg && <div style={{ margin: "6px 0", fontWeight: 700, color: msg.startsWith("✓") ? VERDE : ROJO }}>{msg}</div>}
+        <div style={{ overflowX: "auto" }}>
+          <table className="mt-tabla">
+            <thead><tr><th>Supervisor</th><th>Correo (bitácora)</th><th>WhatsApp</th><th>CECO a cargo (separados por coma)</th><th>Activo</th></tr></thead>
+            <tbody>{lista.map((b) => (
+              <tr key={b.email} style={{ opacity: b.activo ? 1 : 0.5 }}>
+                <td><b>{b.nombre}</b></td>
+                <td style={{ fontSize: 12 }}>{b.email}</td>
+                <td><input className="mt-in" style={{ width: 150 }} defaultValue={tel(b.email) ? `+${tel(b.email)}` : ""} placeholder="+56 9 …" onBlur={(e) => guardarTel(b, e.target.value)} /></td>
+                <td><input className="mt-in" style={{ minWidth: 260 }} defaultValue={arr(b.scs_asignados).join(", ")} onBlur={(e) => guardarCecos(b, e.target.value)} /></td>
+                <td><input type="checkbox" checked={!!b.activo} onChange={(e) => activo(b, e.target.checked)} /></td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+        <div className="mt-sub" style={{ marginTop: 6 }}>Las cuentas nuevas de la bitácora se crean con la invitación de siempre; aquí se ajustan sus CECO y su WhatsApp.</div>
+      </div>
+      <div className="mt-card">
+        <div style={{ fontWeight: 800, color: NAVY, fontSize: 15 }}>Quién supervisa hoy cada CECO</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+          {hoy.map((h) => <span key={h.ceco} style={{ fontSize: 12, border: `1px solid ${h.es_reemplazo ? AMBAR : "#e2e8f0"}`, background: h.es_reemplazo ? "#fef3c7" : "#fff", borderRadius: 14, padding: "3px 10px" }}>
+            <b>{h.ceco}</b> · {h.supervisor}{h.es_reemplazo ? " (reemplazo)" : ""}</span>)}
+          {hoy.length === 0 && <span className="mt-sub">Sin datos.</span>}
+        </div>
+        <div className="mt-sub" style={{ marginTop: 6 }}>CECO con camionetas en la ficha. Si un CECO no aparece aquí, no tiene supervisor en la bitácora.</div>
+      </div>
+      <Reemplazos quien={quien} />
+      <div className="mt-card">
+        <a style={{ cursor: "pointer", color: NAVY, fontSize: 13 }} onClick={() => setVerLista(!verLista)}>{verLista ? "▾" : "▸"} Lista de nombres del Maestro (nombres cortos de supervisores)</a>
+        {verLista && <div style={{ marginTop: 8 }}><Supervisores quien={quien} /></div>}
+      </div>
+    </div>
+  );
+}
+
 function Supervisores({ quien }) {
   const [sup, setSup] = useState(null);       // supervisores_cl (Maestro)
   const [supBit, setSupBit] = useState([]);   // supervisores_bt (bitácora)
