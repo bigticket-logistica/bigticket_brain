@@ -16,7 +16,7 @@ const rpc = async (fn, args) => { const r = await fetch(`${CL_URL}/rest/v1/rpc/$
 
 const NAVY = "#002E5D", NARANJA = "#FF6600", ROJO = "#B42318", VERDE = "#167A3E", TENUE = "#64748b", BORDE = "#e6e9ef";
 export const MODULOS_CL = [["certificaciones_cl", "Certificaciones"], ["mantenciones_cl", "Cuidado de Activo"], ["maestro_cl", "Maestro Operaciones"],
-  ["gps_seguros_cl", "GPS y Seguros"], ["pnr_cl", "Posventa"], ["aceptacion_cl", "Aceptación de Rutas"], ["mantenedor_cl", "Mantenedor"]];
+  ["gps_seguros_cl", "GPS y Seguros"], ["pnr_cl", "Posventa"], ["aceptacion_cl", "Aceptación de Rutas"], ["indicadores_cl", "Indicadores Operacionales"], ["mantenedor_cl", "Mantenedor"]];
 
 // ── Accesos efectivos del usuario (Chile) ──────────────────────────────────
 export function useAccesosCL(usuario, pais) {
