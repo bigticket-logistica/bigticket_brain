@@ -741,7 +741,7 @@ function SupervisoresTodo({ quien }) {
   };
   const activo = async (b, v) => {
     if (!v && !window.confirm(`¿Desactivar a ${b.nombre}? Deja de entrar a la bitácora y de recibir tareas y WhatsApp.`)) return;
-    try { await api(`supervisores_bt?email=eq.${encodeURIComponent(b.email)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ activo: v }) }); avisar("✓ Guardado"); await cargar(); } catch (e) { avisar(e.message); }
+    try { await rpc("fn_sup_activo_guardar", { p_email: b.email, p_activo: v, p_por: quien }); avisar(v ? `✓ ${b.nombre} activado` : `✓ ${b.nombre} desactivado: ya no es titular de sus CECO`); await cargar(); } catch (e) { avisar(e.message); }
   };
   if (bit === null) return <div className="mt-card mt-sub">Cargando…</div>;
   const lista = bit.filter((b) => !b.es_prueba);
@@ -823,8 +823,11 @@ function Supervisores({ quien }) {
     catch (e) { avisar(errorSup(e)); } finally { setBusy(null); }
   };
   const actualizarBit = async (email, campos) => {
-    try { await api(`supervisores_bt?email=eq.${encodeURIComponent(email)}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
-            body: JSON.stringify(campos) }); await cargar(); avisar("✓ Guardado en la bitácora"); }
+    try {
+      // la tabla de la bitácora está protegida: se guarda con funciones
+      if ("scs_asignados" in campos) await rpc("fn_sup_cecos_guardar", { p_email: email, p_cecos: campos.scs_asignados, p_por: quien });
+      if ("es_prueba" in campos) await rpc("fn_sup_prueba_guardar", { p_email: email, p_prueba: campos.es_prueba, p_por: quien });
+      await cargar(); avisar("✓ Guardado en la bitácora"); }
     catch (e) { avisar(e.message); }
   };
 

@@ -1169,8 +1169,11 @@ function ModuloMaestroCL({ usuario } = {}) {
     && reemplazos.find(x => x.ceco === ceco && x.desde <= fecha && fecha <= x.hasta)) || null;
   const actualizarSupBit = async (email, campos) => {
     try {
-      await api(`supervisores_bt?email=eq.${encodeURIComponent(email)}`, { method: "PATCH",
-        headers: { Prefer: "return=minimal" }, body: JSON.stringify(campos) });
+      // la tabla de la bitácora está protegida: se guarda con funciones
+      const llamar = (fn, body) => api(`rpc/${fn}`, { method: "POST", body: JSON.stringify(body) });
+      if ("scs_asignados" in campos) await llamar("fn_sup_cecos_guardar", { p_email: email, p_cecos: campos.scs_asignados, p_por: "Maestro" });
+      if ("es_prueba" in campos) await llamar("fn_sup_prueba_guardar", { p_email: email, p_prueba: campos.es_prueba, p_por: "Maestro" });
+      if ("activo" in campos) await llamar("fn_sup_activo_guardar", { p_email: email, p_activo: campos.activo, p_por: "Maestro" });
       await cargarSupCeco();
     } catch (e) { setError(e.message); }
   };
