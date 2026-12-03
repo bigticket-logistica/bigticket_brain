@@ -22,7 +22,7 @@
 //
 // Habla con la API REST del proyecto de Chile por fetch, igual que el Maestro.
 // ═══════════════════════════════════════════════════════════════════════════
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { CalendarioRango, fechaCorta, difDias } from "./Maestro";
 import CuidadoActivoCL, { CA_MANTENEDORES } from "./CuidadoActivo";
 import { MantAccesosCL } from "./AccesosAvisos";
@@ -616,6 +616,25 @@ function Reemplazos({ quien }) {
 // ═══ Mantenedor único por CECO (03-12-2026): cliente, zona, supervisor(es) y activo en una fila ═══
 // Guardar propaga a todas partes: bitácora (CECO de cada supervisor), Maestro, ficha, WhatsApp, Biggy, indicadores, zonas
 // y la vista de los jefes zonales y el subgerente.
+// Campo para escribir el nombre de un supervisor, con sugerencias; al elegir uno (o Enter), lo agrega
+function AgregarSupervisor({ supervisores, excluir, onElegir, ph }) {
+  const [t, setT] = useState("");
+  const id = useMemo(() => "sup-" + Math.random().toString(36).slice(2), []);
+  const disp = supervisores.filter((b) => !excluir.includes(String(b.email).toLowerCase()));
+  const tomar = (v) => {
+    const q = String(v || "").trim().toLowerCase(); if (!q) return;
+    const s = disp.find((b) => b.nombre.toLowerCase() === q || String(b.email).toLowerCase() === q) || (disp.filter((b) => b.nombre.toLowerCase().includes(q)).length === 1 ? disp.find((b) => b.nombre.toLowerCase().includes(q)) : null);
+    if (s) { onElegir(s); setT(""); }
+  };
+  return (<>
+    <input className="mt-in" style={{ width: 170, padding: "3px 8px" }} list={id} placeholder={ph || "Escribe un supervisor…"} value={t}
+      onChange={(e) => { setT(e.target.value); if (disp.some((b) => b.nombre === e.target.value)) tomar(e.target.value); }}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); tomar(t); } }} />
+    <datalist id={id}>{disp.map((b) => <option key={b.email} value={b.nombre}>{b.email}</option>)}</datalist>
+    {t && !disp.some((b) => b.nombre.toLowerCase().includes(t.trim().toLowerCase())) && <span style={{ fontSize: 11.5, color: ROJO }}>No está en la bitácora: primero hay que crearle la cuenta</span>}
+  </>);
+}
+
 function CecosSupervisores({ quien, supervisores, onCambio }) {
   const [filas, setFilas] = useState(null), [f, setF] = useState(""), [msg, setMsg] = useState(""), [nuevo, setNuevo] = useState(null);
   const cargar = async () => setFilas(await apiSuave("vw_cecos_mant_cl?select=*&order=ceco", []));
@@ -650,10 +669,8 @@ function CecosSupervisores({ quien, supervisores, onCambio }) {
           <input className="mt-in" style={{ width: 130 }} placeholder="Cliente (ej.: MELI)" value={nuevo.cliente} onChange={(e) => setNuevo({ ...nuevo, cliente: e.target.value.toUpperCase() })} />
           <input className="mt-in" style={{ width: 150 }} placeholder="Código MELI (opcional)" value={nuevo.codigo_nuevo} onChange={(e) => setNuevo({ ...nuevo, codigo_nuevo: e.target.value.toUpperCase() })} />
           <select className="mt-in" style={{ width: 110 }} value={nuevo.zona} onChange={(e) => setNuevo({ ...nuevo, zona: e.target.value })}><option value="">Zona…</option><option value="NORTE">Norte</option><option value="SUR">Sur</option></select>
-          <select className="mt-in" style={{ width: 200 }} value="" onChange={(e) => { const s = supervisores.find((b) => b.email === e.target.value); s && setNuevo({ ...nuevo, supervisores: [...nuevo.supervisores, { email: s.email, nombre: s.nombre }] }); }}>
-            <option value="">{nuevo.supervisores.length ? nuevo.supervisores.map((s) => s.nombre).join(", ") : "Supervisor…"}</option>
-            {supervisores.filter((b) => !nuevo.supervisores.some((s) => s.email === b.email)).map((b) => <option key={b.email} value={b.email}>{b.nombre}</option>)}
-          </select>
+          {nuevo.supervisores.map((s) => <span key={s.email} style={{ fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 14, padding: "2px 8px", background: "#fff" }}>{s.nombre} <a style={{ cursor: "pointer", color: ROJO }} onClick={() => setNuevo({ ...nuevo, supervisores: nuevo.supervisores.filter((y) => y.email !== s.email) })}>×</a></span>)}
+          <AgregarSupervisor supervisores={supervisores} excluir={nuevo.supervisores.map((s) => String(s.email).toLowerCase())} ph="Supervisor (escribe el nombre)" onElegir={(b) => setNuevo({ ...nuevo, supervisores: [...nuevo.supervisores, { email: String(b.email).toLowerCase(), nombre: b.nombre }] })} />
           <button className="mt-btn" disabled={!nuevo.ceco.trim()} onClick={async () => { await guardar(nuevo, {}); setNuevo(null); }}>Guardar</button>
           <a style={{ cursor: "pointer", fontSize: 13 }} onClick={() => setNuevo(null)}>Cancelar</a>
         </div>)}
@@ -671,10 +688,7 @@ function CecosSupervisores({ quien, supervisores, onCambio }) {
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
                     {sups.map((s) => <span key={s.email} style={{ fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 14, padding: "2px 8px", background: "#fff" }}>{s.nombre} <a style={{ cursor: "pointer", color: ROJO, marginLeft: 2 }} title="Quitar" onClick={() => window.confirm(`¿Quitar a ${s.nombre} de ${x.ceco}?`) && guardar(x, { supervisores: sups.filter((y) => y.email !== s.email) })}>×</a></span>)}
                     {!sups.length && <span style={{ fontSize: 12, color: ROJO, fontWeight: 700 }}>sin supervisor</span>}
-                    <select className="mt-in" style={{ width: 150, padding: "2px 6px" }} value="" onChange={(e) => { const s = supervisores.find((b) => b.email === e.target.value); s && guardar(x, { supervisores: [...sups, { email: s.email, nombre: s.nombre }] }); }}>
-                      <option value="">+ supervisor</option>
-                      {supervisores.filter((b) => !sups.some((s) => s.email === String(b.email).toLowerCase())).map((b) => <option key={b.email} value={b.email}>{b.nombre}</option>)}
-                    </select>
+                    <AgregarSupervisor supervisores={supervisores} excluir={sups.map((s) => s.email)} ph="+ escribe un supervisor" onElegir={(b) => guardar(x, { supervisores: [...sups, { email: String(b.email).toLowerCase(), nombre: b.nombre }] })} />
                   </div>
                 </td>
                 <td><input type="checkbox" checked={!!x.activo} onChange={(e) => (e.target.checked || window.confirm(`¿Desactivar ${x.ceco}? Deja de aparecer en las listas de operaciones.`)) && guardar(x, { activo: e.target.checked })} /></td>
