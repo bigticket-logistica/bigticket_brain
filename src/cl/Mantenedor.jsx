@@ -467,7 +467,7 @@ function Reemplazos({ quien }) {
   const cargar = async () => {
     const [r, sb, ca] = await Promise.all([
       apiSuave("vw_reemplazos_cl?select=*&order=desde.desc&limit=300", null),
-      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba&activo=eq.true&order=nombre", []),
+      rpc("fn_supervisores_lista_cl", {}).then((l) => (l || []).filter((x) => x.activo)).catch(() => []),
       apiSuave("cecos_admin?select=nombre&activo=eq.true&order=nombre", []),
     ]);
     setLista(r); setSupBit(sb || []);
@@ -647,7 +647,7 @@ function CecosSupervisores({ quien, supervisores: supProp, onCambio }) {
   const [supBD, setSupBD] = useState(null);   // lista propia, directo de la base (no depende de la pantalla de personas)
   const cargar = async () => {
     const [v, s] = await Promise.all([apiSuave("vw_cecos_mant_cl?select=*&order=ceco", []),
-      apiSuave("supervisores_bt?select=email,nombre,activo,es_prueba,rol&activo=eq.true&order=nombre", null)]);
+      rpc("fn_supervisores_lista_cl", {}).catch(() => null)]);
     setFilas(v); setSupBD(s);
   };
   const supervisores = ((supBD && supBD.length ? supBD : supProp) || [])
@@ -720,7 +720,7 @@ function SupervisoresTodo({ quien }) {
   const [bit, setBit] = useState(null), [cont, setCont] = useState([]), [hoy, setHoy] = useState([]), [msg, setMsg] = useState(""), [verLista, setVerLista] = useState(false);
   const cargar = async () => {
     const [b, c, h] = await Promise.all([
-      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba,rol&order=nombre", []),
+      rpc("fn_supervisores_lista_cl", {}).catch(() => []),
       apiSuave("ca_wa_contactos_cl?tipo=eq.supervisor&select=nombre,correo,telefono,recibe&limit=2000", []),
       apiSuave("vw_ceco_supervisor_hoy_cl?select=*&order=ceco", []),
     ]);
@@ -788,7 +788,7 @@ function Supervisores({ quien }) {
   const cargar = async () => {
     const [sp, sb, ca, vo] = await Promise.all([
       apiSuave("supervisores_cl?order=nombre", []),
-      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba&order=nombre", []),
+      rpc("fn_supervisores_lista_cl", {}).catch(() => []),
       apiSuave("cecos_admin?select=nombre&order=nombre", []),
       apiSuave("vw_vehiculos_bt?select=supervisor_id&supervisor_id=not.is.null&limit=5000", []),
     ]);
@@ -1365,7 +1365,7 @@ function Lideres({ quien }) {
     const [x, y, sb] = await Promise.all([
       apiSuave("lideres_supervisores_cl?select=*&order=zona,lider_nombre,supervisor_nombre", null),
       apiSuave("lideres_reemplazos_cl?select=*&activo=eq.true&order=desde.desc&limit=100", []),
-      apiSuave("supervisores_bt?select=email,nombre&activo=eq.true&order=nombre", []),
+      rpc("fn_supervisores_lista_cl", {}).then((l) => (l || []).filter((x) => x.activo && !x.es_prueba)).catch(() => []),
     ]);
     setFilas(x); setRem(y || []); setSupBit(sb || []);
   };
@@ -1540,7 +1540,7 @@ function CecosCentros({ quien }) {
     const [c, a, sbt, tar, bono, seg] = await Promise.all([
       apiSuave("cecos?select=codigo,capturar,fuente&order=codigo", null),
       apiSuave("cecos_admin?select=nombre,codigo_meli,activo&order=nombre", []),
-      apiSuave("supervisores_bt?select=nombre,scs_asignados,activo,es_prueba&activo=eq.true", []),
+      rpc("fn_supervisores_lista_cl", {}).then((l) => (l || []).filter((x) => x.activo)).catch(() => []),
       apiSuave("tarifas?select=cecos_admin,servicio&activa=eq.true&limit=2000", []),
       apiSuave("bono_ns_tramos?select=cecos_admin&activo=eq.true&limit=2000", []),
       apiSuave("segmentaciones?select=nombre,cecos_admin&limit=2000", []),
