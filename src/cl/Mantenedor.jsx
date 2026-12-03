@@ -642,9 +642,17 @@ function AgregarSupervisor({ supervisores, excluir, onElegir, ph }) {
   </>);
 }
 
-function CecosSupervisores({ quien, supervisores, onCambio }) {
+function CecosSupervisores({ quien, supervisores: supProp, onCambio }) {
   const [filas, setFilas] = useState(null), [f, setF] = useState(""), [msg, setMsg] = useState(""), [nuevo, setNuevo] = useState(null);
-  const cargar = async () => setFilas(await apiSuave("vw_cecos_mant_cl?select=*&order=ceco", []));
+  const [supBD, setSupBD] = useState(null);   // lista propia, directo de la base (no depende de la pantalla de personas)
+  const cargar = async () => {
+    const [v, s] = await Promise.all([apiSuave("vw_cecos_mant_cl?select=*&order=ceco", []),
+      apiSuave("supervisores_bt?select=email,nombre,activo,es_prueba,rol&activo=eq.true&order=nombre", null)]);
+    setFilas(v); setSupBD(s);
+  };
+  const supervisores = ((supBD && supBD.length ? supBD : supProp) || [])
+    .filter((b) => b.activo !== false && !b.es_prueba && !["jefe_zonal", "subgerente"].includes(b.rol))
+    .map((b) => ({ ...b, email: String(b.email || "").toLowerCase() }));
   useEffect(() => { cargar(); }, []);
   const avisar = (t) => { setMsg(t); setTimeout(() => setMsg(""), 4000); };
   const guardar = async (x, cambios) => {
@@ -664,6 +672,7 @@ function CecosSupervisores({ quien, supervisores, onCambio }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ fontWeight: 800, color: NAVY, fontSize: 15 }}>🏢 CECO y supervisores</div>
         {sinSup > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: ROJO }}>{sinSup} CECO activos sin supervisor</span>}
+        <span style={{ fontSize: 12, color: supervisores.length ? "#64748b" : ROJO }}>{supervisores.length ? `${supervisores.length} supervisores disponibles` : "No se pudo cargar la lista de supervisores: recarga la página (Ctrl + F5)"}</span>
         <span style={{ flex: 1 }} />
         <input className="mt-in" style={{ width: 220 }} placeholder="Buscar CECO, cliente o supervisor" value={f} onChange={(e) => setF(e.target.value)} />
         <button className="mt-btn" onClick={() => setNuevo({ ceco: "", cliente: "", zona: "", codigo_nuevo: "", supervisores: [], activo: true })}>+ Agregar CECO</button>
