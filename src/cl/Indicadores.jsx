@@ -47,7 +47,7 @@ function NsOperaciones() {
   const [modo, setModo] = useState("dia");
   const [dia, setDia] = useState(sumarDias(hoyCL(), -1));
   const [mes, setMes] = useState(hoyCL().slice(0, 7));
-  const [sup, setSup] = useState(null), [tr, setTr] = useState([]), [err, setErr] = useState(""), [sel, setSel] = useState(null), [op, setOp] = useState("");
+  const [sup, setSup] = useState(null), [tr, setTr] = useState([]), [zon, setZon] = useState([]), [zmap, setZmap] = useState({}), [verZ, setVerZ] = useState(false), [err, setErr] = useState(""), [sel, setSel] = useState(null), [op, setOp] = useState("");
   const rango = useMemo(() => {
     if (modo === "dia") return [dia, dia];
     const d0 = `${mes}-01`; const d1 = sumarDias(sumarDias(d0, 32).slice(0, 7) + "-01", -1);
@@ -55,10 +55,15 @@ function NsOperaciones() {
   }, [modo, dia, mes]);
   useEffect(() => {
     setSup(null); setErr(""); setSel(null);
-    Promise.all([rpc("fn_ns_supervisores", { p_desde: rango[0], p_hasta: rango[1] }), rpc("fn_ns_transportistas", { p_desde: rango[0], p_hasta: rango[1] })])
-      .then(([s, t]) => { setSup(s || []); setTr(t || []); })
+    Promise.all([rpc("fn_ns_supervisores", { p_desde: rango[0], p_hasta: rango[1] }), rpc("fn_ns_transportistas", { p_desde: rango[0], p_hasta: rango[1] }),
+                 rpc("fn_ns_zonas", { p_desde: rango[0], p_hasta: rango[1] }).catch(() => [])])
+      .then(([s, t, z]) => { setSup(s || []); setTr(t || []); setZon(z || []); })
       .catch((e) => { setSup([]); setErr(e.message.includes("timeout") || e.message.includes("57014") ? "La consulta tardó demasiado: prueba con un día en vez del mes completo." : e.message); });
   }, [rango[0], rango[1]]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const cargarZonas = () => fetch(`${CL_URL}/rest/v1/ns_zona_ceco_cl?select=ceco,zona,cliente&order=zona,ceco`, { headers: { apikey: CL_KEY, Authorization: `Bearer ${CL_KEY}` } })
+    .then((r) => r.json()).then((l) => setZmap(Object.fromEntries((l || []).map((x) => [String(x.ceco).toUpperCase().replace(/[_ ]/g, ""), x])))).catch(() => {});
+  useEffect(() => { cargarZonas(); }, []);
+  const zonaDe = (cecos) => { const zs = [...new Set(String(cecos || "").split(",").map((c) => (zmap[c.trim().toUpperCase().replace(/[_ ]/g, "")] || {}).zona).filter(Boolean))]; return zs.join(" / ") || "—"; };
   const ops = useMemo(() => {
     const m = {};
     for (const s of sup || []) { const o = (m[s.operacion] ||= { operacion: s.operacion, cargados: 0, entregados: 0, devueltos: 0, justificadas: 0 }); o.cargados += n(s.cargados); o.entregados += n(s.entregados); o.devueltos += n(s.devueltos); o.justificadas += n(s.justificadas); }
@@ -93,13 +98,25 @@ function NsOperaciones() {
             </div>))}
           {ops.length === 0 && <div style={{ color: C.tenue }}>Sin datos para este período.</div>}
         </div>
+        {zon.length > 0 && <>
+          <div style={{ fontWeight: 800, color: C.navy, margin: "4px 0 6px" }}>Por zona <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· jefe zonal y subgerencia</span></div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10, marginBottom: 14 }}>
+            {zon.filter((z) => !op || z.operacion === op).sort((a, b) => a.operacion.localeCompare(b.operacion) || ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(a.zona) - ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(b.zona)).map((z) => (
+              <div key={z.operacion + z.zona} style={{ background: z.zona === "TOTAL" ? "#eef4fb" : "#fff", border: `1px solid ${z.zona === "SIN ZONA" ? C.rojo : C.borde}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 12, color: C.suave }}>{z.operacion} · {z.zona === "TOTAL" ? "Subgerencia (total)" : z.zona === "SIN ZONA" ? "CECO sin zona" : `Zona ${z.zona.toLowerCase()}`}</div>
+                <div style={{ fontWeight: 700, color: C.navy }}>{z.jefe || "—"}</div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: colorNs(z.ns_acido) }}>{pct(z.ns_acido)}</div>
+                <div style={{ fontSize: 11.5, color: C.suave }}>{z.supervisores} supervisores · {z.transportistas} transportistas · prom. flota {pct(z.ns_flota_prom)}</div>
+              </div>))}
+          </div>
+        </>}
         <div style={{ fontWeight: 800, color: C.navy, margin: "4px 0 6px" }}>Por supervisor <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· pincha una fila para ver sus transportistas</span></div>
         <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto", marginBottom: 14 }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
-            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Operación", "Supervisor", "CECO", "Transportistas", "Cargados", "Entregados", "Devueltos", "Justificadas", "NS ácido", "NS prom. flota"].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
+            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Operación", "Zona", "Supervisor", "CECO", "Transportistas", "Cargados", "Entregados", "Devueltos", "Justificadas", "NS ácido", "NS prom. flota"].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
             <tbody>{sups.map((s) => { const activo = sel && sel.supervisor === s.supervisor && sel.operacion === s.operacion; return (
               <tr key={s.operacion + s.supervisor} onClick={() => setSel(activo ? null : s)} style={{ cursor: "pointer", background: activo ? "#eef4fb" : undefined }}>
-                <td style={celda}>{s.operacion}</td><td style={{ ...celda, fontWeight: 700, color: s.supervisor === "(sin supervisor)" ? C.rojo : C.navy }}>{s.supervisor}</td><td style={celda}>{s.cecos}</td>
+                <td style={celda}>{s.operacion}</td><td style={celda}>{zonaDe(s.cecos)}</td><td style={{ ...celda, fontWeight: 700, color: s.supervisor === "(sin supervisor)" ? C.rojo : C.navy }}>{s.supervisor}</td><td style={celda}>{s.cecos}</td>
                 <td style={celda}>{s.transportistas}</td><td style={celda}>{fmt(s.cargados)}</td><td style={celda}>{fmt(s.entregados)}</td><td style={celda}>{fmt(s.devueltos)}</td><td style={celda}>{fmt(s.justificadas)}</td>
                 <td style={{ ...celda, fontWeight: 800, color: colorNs(s.ns_acido) }}>{pct(s.ns_acido)}</td><td style={{ ...celda, color: colorNs(s.ns_flota_prom) }}>{pct(s.ns_flota_prom)}</td>
               </tr>); })}</tbody>
@@ -124,6 +141,17 @@ function NsOperaciones() {
           {trs.length > 500 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 500 de {trs.length}: usa «Exportar» para ver todas.</div>}
         </div>
       </>}
+      <div style={{ marginTop: 16 }}>
+        <a style={{ cursor: "pointer", color: C.navy, fontSize: 13, fontWeight: 700 }} onClick={() => setVerZ(!verZ)}>{verZ ? "▾" : "▸"} Zonas por CECO (Norte y Sur)</a>
+        {verZ && <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12, marginTop: 6, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8 }}>
+          {Object.values(zmap).sort((a, b) => a.ceco.localeCompare(b.ceco)).map((z) => (
+            <label key={z.ceco} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 13 }}>
+              <span><b>{z.ceco}</b> <span style={{ color: C.tenue }}>{z.cliente || ""}</span></span>
+              <select style={inp} value={z.zona} onChange={async (e) => { try { await rpc("fn_ns_zona_guardar", { p_ceco: z.ceco, p_zona: e.target.value, p_por: "Brain" }); cargarZonas(); } catch (x) { alert(x.message); } }}>
+                <option value="NORTE">Norte</option><option value="SUR">Sur</option></select>
+            </label>))}
+        </div>}
+      </div>
     </div>
   );
 }
