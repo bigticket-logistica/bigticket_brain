@@ -24,6 +24,7 @@ import ModuloPnrCL from "./cl/PNR";
 import ModuloAceptacionCL from "./cl/Aceptacion";
 import CuidadoActivoCL from "./cl/CuidadoActivo";
 import IndicadoresCL from "./cl/Indicadores";
+import AyudaCL from "./cl/Ayuda";
 import ModuloMantenedorCL from "./cl/Mantenedor";
 const PIPE_ID = "306833898";
 
@@ -8923,7 +8924,7 @@ export default function App() {
       <ShellBrain pais={pais} paisCode={paisCfg?.code} usuario={usuario} mods={mods} labels={MODULOS_LABELS}
         tab={tabActivo} onTab={setTab} onCambiarPais={cambiarPais} onLogout={handleLogout}
         ocultas={pais === "Chile" && accesosCL ? accesosCL.ocultas : null}
-        extra={pais === "Chile" ? <CampanaAvisosCL usuario={usuario} onIr={(m) => { if (mods.includes(m)) setTab(m); }} /> : null}>
+        extra={pais === "Chile" ? <><CampanaAvisosCL usuario={usuario} onIr={(m) => { if (mods.includes(m)) setTab(m); }} /><AyudaCL usuario={usuario} /></> : null}>
         {tabActivo === "pool_meli_mx" && <ModuloPoolMeliMX usuario={usuario} />}
         {tabActivo === "certificaciones" && <ModuloCertificacionesMadre />}
         {tabActivo === "empresas" && <ModuloEmpresas />}
