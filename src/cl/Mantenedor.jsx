@@ -613,11 +613,84 @@ function Reemplazos({ quien }) {
 // ═══ Supervisores unidos (02-12-2026): una sola fuente = la bitácora (+ reemplazos vigentes) ═══
 // Aquí se editan los CECO de cada supervisor (bitácora y WhatsApp en un paso) y su teléfono de WhatsApp; abajo, los
 // reemplazos. Todo lo usan: las tareas de la bitácora, el Maestro, la ficha del activo, los WhatsApp y Biggy.
+// ═══ Mantenedor único por CECO (03-12-2026): cliente, zona, supervisor(es) y activo en una fila ═══
+// Guardar propaga a todas partes: bitácora (CECO de cada supervisor), Maestro, ficha, WhatsApp, Biggy, indicadores, zonas
+// y la vista de los jefes zonales y el subgerente.
+function CecosSupervisores({ quien, supervisores, onCambio }) {
+  const [filas, setFilas] = useState(null), [f, setF] = useState(""), [msg, setMsg] = useState(""), [nuevo, setNuevo] = useState(null);
+  const cargar = async () => setFilas(await apiSuave("vw_cecos_mant_cl?select=*&order=ceco", []));
+  useEffect(() => { cargar(); }, []);
+  const avisar = (t) => { setMsg(t); setTimeout(() => setMsg(""), 4000); };
+  const guardar = async (x, cambios) => {
+    const v = { ...x, ...cambios };
+    try {
+      await rpc("fn_ceco_guardar", { p_ceco: v.ceco, p_cliente: v.cliente || null, p_zona: v.zona || null,
+        p_supervisores: (v.supervisores || []).map((s) => s.email), p_activo: v.activo !== false, p_codigo_meli: v.codigo_nuevo || null, p_por: quien });
+      avisar(`✓ ${v.ceco} guardado: ya se ve en la bitácora, el Maestro y los indicadores`); await cargar(); onCambio && onCambio();
+    } catch (e) { avisar(e.message); }
+  };
+  if (filas === null) return <div className="mt-card mt-sub">Cargando CECO…</div>;
+  const vis = filas.filter((x) => !f || `${x.ceco} ${x.cliente || ""} ${(x.supervisores || []).map((s) => s.nombre).join(" ")}`.toLowerCase().includes(f.toLowerCase()))
+    .sort((a, b) => (a.activo === b.activo ? 0 : a.activo ? -1 : 1) || ((a.supervisores || []).length ? 1 : 0) - ((b.supervisores || []).length ? 1 : 0) || a.ceco.localeCompare(b.ceco));
+  const sinSup = filas.filter((x) => x.activo && !(x.supervisores || []).length).length;
+  return (
+    <div className="mt-card">
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 800, color: NAVY, fontSize: 15 }}>🏢 CECO y supervisores</div>
+        {sinSup > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: ROJO }}>{sinSup} CECO activos sin supervisor</span>}
+        <span style={{ flex: 1 }} />
+        <input className="mt-in" style={{ width: 220 }} placeholder="Buscar CECO, cliente o supervisor" value={f} onChange={(e) => setF(e.target.value)} />
+        <button className="mt-btn" onClick={() => setNuevo({ ceco: "", cliente: "", zona: "", codigo_nuevo: "", supervisores: [], activo: true })}>+ Agregar CECO</button>
+      </div>
+      <div className="mt-sub" style={{ margin: "4px 0 8px" }}>Un solo lugar para cada operación. Lo que se guarda aquí llega solo a la bitácora de cada supervisor, al Maestro, a la ficha de vehículos, a los WhatsApp, a Biggy y a los indicadores. Los jefes zonales ven los CECO de su zona y el subgerente, todos.</div>
+      {msg && <div style={{ margin: "6px 0", fontWeight: 700, color: msg.startsWith("✓") ? VERDE : ROJO }}>{msg}</div>}
+      {nuevo && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 10, marginBottom: 8 }}>
+          <input className="mt-in" style={{ width: 170 }} placeholder="CECO (ej.: ML_TALCA)" value={nuevo.ceco} onChange={(e) => setNuevo({ ...nuevo, ceco: e.target.value.toUpperCase() })} />
+          <input className="mt-in" style={{ width: 130 }} placeholder="Cliente (ej.: MELI)" value={nuevo.cliente} onChange={(e) => setNuevo({ ...nuevo, cliente: e.target.value.toUpperCase() })} />
+          <input className="mt-in" style={{ width: 150 }} placeholder="Código MELI (opcional)" value={nuevo.codigo_nuevo} onChange={(e) => setNuevo({ ...nuevo, codigo_nuevo: e.target.value.toUpperCase() })} />
+          <select className="mt-in" style={{ width: 110 }} value={nuevo.zona} onChange={(e) => setNuevo({ ...nuevo, zona: e.target.value })}><option value="">Zona…</option><option value="NORTE">Norte</option><option value="SUR">Sur</option></select>
+          <select className="mt-in" style={{ width: 200 }} value="" onChange={(e) => { const s = supervisores.find((b) => b.email === e.target.value); s && setNuevo({ ...nuevo, supervisores: [...nuevo.supervisores, { email: s.email, nombre: s.nombre }] }); }}>
+            <option value="">{nuevo.supervisores.length ? nuevo.supervisores.map((s) => s.nombre).join(", ") : "Supervisor…"}</option>
+            {supervisores.filter((b) => !nuevo.supervisores.some((s) => s.email === b.email)).map((b) => <option key={b.email} value={b.email}>{b.nombre}</option>)}
+          </select>
+          <button className="mt-btn" disabled={!nuevo.ceco.trim()} onClick={async () => { await guardar(nuevo, {}); setNuevo(null); }}>Guardar</button>
+          <a style={{ cursor: "pointer", fontSize: 13 }} onClick={() => setNuevo(null)}>Cancelar</a>
+        </div>)}
+      <div style={{ overflowX: "auto" }}>
+        <table className="mt-tabla">
+          <thead><tr><th>CECO</th><th>Cliente</th><th>Zona</th><th>Supervisor(es)</th><th>Activo</th></tr></thead>
+          <tbody>{vis.map((x) => {
+            const sups = x.supervisores || [];
+            return (
+              <tr key={x.ceco} style={{ opacity: x.activo ? 1 : 0.5, background: x.activo && !sups.length ? "#fdecea" : undefined }}>
+                <td><b>{x.ceco}</b>{x.codigos_meli && <div className="mt-sub">{x.codigos_meli}</div>}</td>
+                <td><input className="mt-in" style={{ width: 110 }} defaultValue={x.cliente || ""} onBlur={(e) => e.target.value.toUpperCase() !== (x.cliente || "") && guardar(x, { cliente: e.target.value })} /></td>
+                <td><select className="mt-in" style={{ width: 100 }} value={x.zona || ""} onChange={(e) => guardar(x, { zona: e.target.value })}><option value="">—</option><option value="NORTE">Norte</option><option value="SUR">Sur</option></select></td>
+                <td>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                    {sups.map((s) => <span key={s.email} style={{ fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 14, padding: "2px 8px", background: "#fff" }}>{s.nombre} <a style={{ cursor: "pointer", color: ROJO, marginLeft: 2 }} title="Quitar" onClick={() => window.confirm(`¿Quitar a ${s.nombre} de ${x.ceco}?`) && guardar(x, { supervisores: sups.filter((y) => y.email !== s.email) })}>×</a></span>)}
+                    {!sups.length && <span style={{ fontSize: 12, color: ROJO, fontWeight: 700 }}>sin supervisor</span>}
+                    <select className="mt-in" style={{ width: 150, padding: "2px 6px" }} value="" onChange={(e) => { const s = supervisores.find((b) => b.email === e.target.value); s && guardar(x, { supervisores: [...sups, { email: s.email, nombre: s.nombre }] }); }}>
+                      <option value="">+ supervisor</option>
+                      {supervisores.filter((b) => !sups.some((s) => s.email === String(b.email).toLowerCase())).map((b) => <option key={b.email} value={b.email}>{b.nombre}</option>)}
+                    </select>
+                  </div>
+                </td>
+                <td><input type="checkbox" checked={!!x.activo} onChange={(e) => (e.target.checked || window.confirm(`¿Desactivar ${x.ceco}? Deja de aparecer en las listas de operaciones.`)) && guardar(x, { activo: e.target.checked })} /></td>
+              </tr>);
+          })}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function SupervisoresTodo({ quien }) {
   const [bit, setBit] = useState(null), [cont, setCont] = useState([]), [hoy, setHoy] = useState([]), [msg, setMsg] = useState(""), [verLista, setVerLista] = useState(false);
   const cargar = async () => {
     const [b, c, h] = await Promise.all([
-      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba&order=nombre", []),
+      apiSuave("supervisores_bt?select=email,nombre,scs_asignados,activo,es_prueba,rol&order=nombre", []),
       apiSuave("ca_wa_contactos_cl?tipo=eq.supervisor&select=nombre,correo,telefono,recibe&limit=2000", []),
       apiSuave("vw_ceco_supervisor_hoy_cl?select=*&order=ceco", []),
     ]);
@@ -656,22 +729,14 @@ function SupervisoresTodo({ quien }) {
                 <td><b>{b.nombre}</b></td>
                 <td style={{ fontSize: 12 }}>{b.email}</td>
                 <td><input className="mt-in" style={{ width: 150 }} defaultValue={tel(b.email) ? `+${tel(b.email)}` : ""} placeholder="+56 9 …" onBlur={(e) => guardarTel(b, e.target.value)} /></td>
-                <td><input className="mt-in" style={{ minWidth: 260 }} defaultValue={arr(b.scs_asignados).join(", ")} onBlur={(e) => guardarCecos(b, e.target.value)} /></td>
+                <td>{["jefe_zonal", "subgerente"].includes(b.rol) ? <span className="mt-sub">{b.rol === "subgerente" ? "Subgerente: ve todos los CECO" : "Jefe zonal: ve los CECO de su zona"} (automático, según la zona de cada CECO)</span> : <input className="mt-in" style={{ minWidth: 260 }} defaultValue={arr(b.scs_asignados).join(", ")} onBlur={(e) => guardarCecos(b, e.target.value)} />}</td>
                 <td><input type="checkbox" checked={!!b.activo} onChange={(e) => activo(b, e.target.checked)} /></td>
               </tr>))}</tbody>
           </table>
         </div>
         <div className="mt-sub" style={{ marginTop: 6 }}>Las cuentas nuevas de la bitácora se crean con la invitación de siempre; aquí se ajustan sus CECO y su WhatsApp.</div>
       </div>
-      <div className="mt-card">
-        <div style={{ fontWeight: 800, color: NAVY, fontSize: 15 }}>Quién supervisa hoy cada CECO</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-          {hoy.map((h) => <span key={h.ceco} style={{ fontSize: 12, border: `1px solid ${h.es_reemplazo ? AMBAR : "#e2e8f0"}`, background: h.es_reemplazo ? "#fef3c7" : "#fff", borderRadius: 14, padding: "3px 10px" }}>
-            <b>{h.ceco}</b> · {h.supervisor}{h.es_reemplazo ? " (reemplazo)" : ""}</span>)}
-          {hoy.length === 0 && <span className="mt-sub">Sin datos.</span>}
-        </div>
-        <div className="mt-sub" style={{ marginTop: 6 }}>CECO con camionetas en la ficha. Si un CECO no aparece aquí, no tiene supervisor en la bitácora.</div>
-      </div>
+      <CecosSupervisores quien={quien} supervisores={lista.filter((b) => b.activo && !["jefe_zonal", "subgerente"].includes(b.rol))} onCambio={cargar} />
       <Reemplazos quien={quien} />
       <div className="mt-card">
         <a style={{ cursor: "pointer", color: NAVY, fontSize: 13 }} onClick={() => setVerLista(!verLista)}>{verLista ? "▾" : "▸"} Lista de nombres del Maestro (nombres cortos de supervisores)</a>
