@@ -617,21 +617,28 @@ function Reemplazos({ quien }) {
 // Guardar propaga a todas partes: bitácora (CECO de cada supervisor), Maestro, ficha, WhatsApp, Biggy, indicadores, zonas
 // y la vista de los jefes zonales y el subgerente.
 // Campo para escribir el nombre de un supervisor, con sugerencias; al elegir uno (o Enter), lo agrega
+// Normaliza para buscar: sin tildes, minúsculas y espacios simples
+const normBus = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 function AgregarSupervisor({ supervisores, excluir, onElegir, ph }) {
   const [t, setT] = useState("");
   const id = useMemo(() => "sup-" + Math.random().toString(36).slice(2), []);
   const disp = supervisores.filter((b) => !excluir.includes(String(b.email).toLowerCase()));
+  // coincide si cada palabra escrita está en el nombre o en el correo
+  const buscar = (q) => { const ps = normBus(q).split(" ").filter(Boolean); return ps.length ? disp.filter((b) => ps.every((w) => normBus(`${b.nombre} ${b.email}`).includes(w))) : []; };
   const tomar = (v) => {
-    const q = String(v || "").trim().toLowerCase(); if (!q) return;
-    const s = disp.find((b) => b.nombre.toLowerCase() === q || String(b.email).toLowerCase() === q) || (disp.filter((b) => b.nombre.toLowerCase().includes(q)).length === 1 ? disp.find((b) => b.nombre.toLowerCase().includes(q)) : null);
-    if (s) { onElegir(s); setT(""); }
+    const q = normBus(v); if (!q) return;
+    const ex = disp.find((b) => normBus(b.nombre) === q || normBus(b.email) === q);
+    const m = ex ? [ex] : buscar(v);
+    if (m.length >= 1) { onElegir(m[0]); setT(""); }
   };
+  const coinciden = t ? buscar(t) : [];
   return (<>
     <input className="mt-in" style={{ width: 170, padding: "3px 8px" }} list={id} placeholder={ph || "Escribe un supervisor…"} value={t}
       onChange={(e) => { setT(e.target.value); if (disp.some((b) => b.nombre === e.target.value)) tomar(e.target.value); }}
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); tomar(t); } }} />
     <datalist id={id}>{disp.map((b) => <option key={b.email} value={b.nombre}>{b.email}</option>)}</datalist>
-    {t && !disp.some((b) => b.nombre.toLowerCase().includes(t.trim().toLowerCase())) && <span style={{ fontSize: 11.5, color: ROJO }}>No está en la bitácora: primero hay que crearle la cuenta</span>}
+    {t && coinciden.length > 1 && <span style={{ fontSize: 11.5, color: "#64748b" }}>{coinciden.length} coinciden: Enter toma «{coinciden[0].nombre}»</span>}
+    {t && coinciden.length === 0 && <span style={{ fontSize: 11.5, color: ROJO }}>No está en la bitácora: primero hay que crearle la cuenta</span>}
   </>);
 }
 
