@@ -2,7 +2,8 @@
 // NS Operaciones: desde el Maestro (MELI por viaje con su CECO administrativo de la zona del día; Canon por guía de
 // DispatchTrack). NS supervisor (ácido) = entregados ÷ cargados · NS transportista = (entregados + justificadas) ÷ cargados.
 // Las justificadas de devoluciones son automáticas (las del Maestro). Supervisor = el de su CECO (fuente única).
-// Gestión Cliente y Transportista: en construcción (Gestión Cliente rige desde enero 2027).
+// Gestión Cliente (04-12-2026): casos con plazo por supervisor (vw_gc_casos_cl, fn_gc_resumen, fn_gc_resumen_zonas); las
+// reglas se editan en Mantenedor › Indicadores › Gestión Cliente. Transportista: en construcción.
 import { useEffect, useMemo, useState } from "react";
 
 const CL_URL = "https://hmowsazntdjtsvdfgutn.supabase.co";
@@ -34,10 +35,10 @@ export default function IndicadoresCL() {
       <div style={{ display: "flex", gap: 6, margin: "8px 0 14px", flexWrap: "wrap" }}>
         {[["ns", "NS Operaciones"], ["gc", "Gestión Cliente"], ["tr", "Transportista"]].map(([k, t]) => <button key={k} style={btn(vista !== k)} onClick={() => setVista(k)}>{t}</button>)}
       </div>
-      {vista === "ns" ? <NsOperaciones /> : (
+      {vista === "ns" ? <NsOperaciones /> : vista === "gc" ? <GestionCliente /> : (
         <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 30, textAlign: "center", color: C.suave }}>
-          <div style={{ fontWeight: 800, color: C.navy, fontSize: 15, marginBottom: 6 }}>{vista === "gc" ? "Gestión Cliente" : "Transportista"}</div>
-          {vista === "gc" ? "En construcción: rige desde enero de 2027 (casos con SLA de la bitácora, solicitudes de justificación y bandeja de Control y Gestión)." : "En construcción: falta definir cómo se ve en el portal del transportista."}
+          <div style={{ fontWeight: 800, color: C.navy, fontSize: 15, marginBottom: 6 }}>Transportista</div>
+          En construcción: falta definir qué mide y cómo se ve en el portal del transportista.
         </div>)}
     </div>
   );
@@ -152,6 +153,134 @@ function NsOperaciones() {
             </label>))}
         </div>}
       </div>
+    </div>
+  );
+}
+
+// ═══ Gestión Cliente ═══
+// Lectura paginada (Supabase entrega de a 1.000 filas)
+async function leerTodo(path) {
+  let todo = [];
+  for (let off = 0; off < 20000; off += 1000) {
+    const r = await fetch(`${CL_URL}/rest/v1/${path}${path.includes("?") ? "&" : "?"}offset=${off}&limit=1000`, { headers: { apikey: CL_KEY, Authorization: `Bearer ${CL_KEY}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j && (j.message || j.hint)) || `Error ${r.status}`);
+    todo = todo.concat(j);
+    if (j.length < 1000) break;
+  }
+  return todo;
+}
+const GC_ESTADOS = {
+  cumple: ["Cumple", C.verde, C.verdeT], justificado: ["Justificado", C.verde, C.verdeT], solicitud_enviada: ["Solicitud enviada", C.ambar, C.ambarT],
+  no_cumple: ["No cumple", C.rojo, C.rojoT], pendiente: ["Pendiente", C.suave, C.fondo],
+};
+const fechaHora = (t) => (t ? new Date(t).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
+function GestionCliente() {
+  const [mes, setMes] = useState(hoyCL().slice(0, 7));
+  const [cfg, setCfg] = useState({});
+  const [res, setRes] = useState(null), [zon, setZon] = useState([]), [casos, setCasos] = useState([]), [err, setErr] = useState("");
+  const [proc, setProc] = useState(""), [est, setEst] = useState(""), [sel, setSel] = useState(null);
+  useEffect(() => {
+    leerTodo("ca_config_cl?or=(clave.like.gc_*,clave.like.ns_jefe_*)&select=clave,valor")
+      .then((l) => setCfg(Object.fromEntries(l.map((x) => [x.clave, x.valor])))).catch(() => {});
+  }, []);
+  useEffect(() => {
+    setRes(null); setErr(""); setSel(null);
+    const d0 = `${mes}-01`;
+    Promise.all([rpc("fn_gc_resumen", { p_mes: d0 }), rpc("fn_gc_resumen_zonas", { p_mes: d0 }),
+      leerTodo(`vw_gc_casos_cl?mes=eq.${d0}&select=proceso,proceso_nombre,caso_id,referencia,ceco,supervisor_email,supervisor,inicio,limite,resuelto_at,resuelto_bit,resuelto_res,fallido,estado,peso,solicitud_estado,solicitud_motivo&order=limite.desc`)])
+      .then(([r, z, c]) => { setRes(r || []); setZon(z || []); setCasos(c || []); })
+      .catch((e) => { setRes([]); setErr(e.message.includes("does not exist") ? "Faltan los SQL 198 y 199 de Gestión Cliente." : e.message); });
+  }, [mes]);
+  const meta = Number(cfg.gc_meta || 95), amarillo = Number(cfg.gc_amarillo || 85);
+  const color = (v) => (v === null || v === undefined ? C.tenue : v >= meta ? C.verde : v >= amarillo ? C.ambar : C.rojo);
+  const marchaBlanca = cfg.gc_desde && `${mes}-01` < cfg.gc_desde;
+  const jefe = (z) => (z === "NORTE" ? cfg.ns_jefe_norte : z === "SUR" ? cfg.ns_jefe_sur : z === "TOTAL" ? "Subgerencia" : "") || "";
+  const procesos = useMemo(() => {
+    const m = {};
+    for (const c of casos) {
+      const o = (m[c.proceso] ||= { proceso: c.proceso, nombre: c.proceso_nombre, casos: 0, ok: 0, pend: 0 });
+      if (c.estado === "pendiente") o.pend += n(c.peso); else { o.casos += n(c.peso); if (c.estado === "cumple" || c.estado === "justificado") o.ok += n(c.peso); }
+    }
+    return Object.values(m).map((o) => ({ ...o, pct: o.casos ? (100 * o.ok) / o.casos : null }));
+  }, [casos]);
+  const sups = (res || []).slice().sort((a, b) => (a.pct === null) - (b.pct === null) || n(a.pct) - n(b.pct));
+  const detalle = casos.filter((c) => (!proc || c.proceso === proc) && (!est || c.estado === est) && (!sel || (c.supervisor_email || "") === (sel.supervisor_email || "")));
+  const como = (c) => (!c.resuelto_at ? "—" : c.resuelto_bit && c.resuelto_at === c.resuelto_bit ? "en la bitácora" : "resultado real");
+  const exportar = () => {
+    const filas = [["Proceso", "Referencia", "CECO", "Supervisor", "Inicio", "Límite", "Resuelto", "Cómo", "Estado", "Solicitud", "Motivo"],
+      ...detalle.map((c) => [c.proceso_nombre, c.referencia, c.ceco, c.supervisor || "(sin supervisor)", fechaHora(c.inicio), fechaHora(c.limite), fechaHora(c.resuelto_at), como(c),
+        (GC_ESTADOS[c.estado] || [c.estado])[0], c.solicitud_estado || "", c.solicitud_motivo || ""])];
+    const csv = "﻿" + filas.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = `gestion_cliente_${mes}.csv`; a.click();
+  };
+  const tarjeta = { background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12 };
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        <input type="month" style={inp} value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} />
+        <span style={{ fontSize: 12, color: C.tenue }}>% = (cumple + justificado) ÷ casos del mes sin contar los pendientes · meta {meta} % · las reglas se cambian en Mantenedor › Indicadores › Gestión Cliente</span>
+      </div>
+      {marchaBlanca && <div style={{ background: C.ambarT, color: C.ambar, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, fontWeight: 700, marginBottom: 12 }}>
+        Marcha blanca: el indicador rige desde el {cfg.gc_desde.split("-").reverse().join("-")}. Estos números son informativos.</div>}
+      {err && <div style={{ color: C.rojo, fontWeight: 700, marginBottom: 10 }}>{err}</div>}
+      {res === null ? <div style={{ color: C.tenue }}>Calculando…</div> : <>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10, marginBottom: 12 }}>
+          {zon.slice().sort((a, b) => ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(a.zona) - ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(b.zona)).map((z) => (
+            <div key={z.zona} style={{ ...tarjeta, background: z.zona === "TOTAL" ? "#eef4fb" : "#fff" }}>
+              <div style={{ fontSize: 12, color: C.suave }}>{z.zona === "TOTAL" ? "Subgerencia (total)" : z.zona === "SIN ZONA" ? "Sin zona" : `Zona ${z.zona.toLowerCase()}`}</div>
+              <div style={{ fontWeight: 700, color: C.navy }}>{jefe(z.zona) || "—"}</div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: color(z.pct) }}>{pct(z.pct)}</div>
+              <div style={{ fontSize: 11.5, color: C.suave }}>{z.supervisores} supervisores · {fmt(z.casos)} casos</div>
+            </div>))}
+          {zon.length === 0 && <div style={{ color: C.tenue }}>Sin casos cerrados en este mes.</div>}
+        </div>
+        <div style={{ fontWeight: 800, color: C.navy, margin: "4px 0 6px" }}>Por proceso <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· pincha uno para filtrar el detalle</span></div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10, marginBottom: 14 }}>
+          {procesos.map((o) => (
+            <div key={o.proceso} onClick={() => setProc(proc === o.proceso ? "" : o.proceso)} style={{ ...tarjeta, cursor: "pointer", borderColor: proc === o.proceso ? C.navy : C.borde }}>
+              <div style={{ fontWeight: 700, color: C.navy, fontSize: 13 }}>{o.nombre}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: color(o.pct) }}>{pct(o.pct)}</div>
+              <div style={{ fontSize: 11.5, color: C.suave }}>{fmt(o.ok)} de {fmt(o.casos)} a tiempo · {fmt(o.pend)} pendientes</div>
+            </div>))}
+        </div>
+        <div style={{ fontWeight: 800, color: C.navy, margin: "4px 0 6px" }}>Por supervisor <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· pincha una fila para ver sus casos</span></div>
+        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto", marginBottom: 14 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 820 }}>
+            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Zona", "Supervisor", "Casos", "Cumple", "Justificado", "Solicitud enviada", "No cumple", "Pendientes", "%"].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
+            <tbody>{sups.map((s) => { const activo = sel && (sel.supervisor_email || "") === (s.supervisor_email || ""); return (
+              <tr key={s.supervisor_email || "-"} onClick={() => setSel(activo ? null : s)} style={{ cursor: "pointer", background: activo ? "#eef4fb" : undefined }}>
+                <td style={celda}>{s.zona || "—"}</td>
+                <td style={{ ...celda, fontWeight: 700, color: s.supervisor_email ? C.navy : C.rojo }}>{s.supervisor || "(CECO sin supervisor)"}</td>
+                <td style={celda}>{fmt(s.casos)}</td><td style={celda}>{fmt(s.cumple)}</td><td style={celda}>{fmt(s.justificado)}</td><td style={celda}>{fmt(s.solicitud_enviada)}</td>
+                <td style={celda}>{fmt(s.no_cumple)}</td><td style={celda}>{fmt(s.pendientes)}</td>
+                <td style={{ ...celda, fontWeight: 800, color: color(s.pct) }}>{pct(s.pct)}</td>
+              </tr>); })}</tbody>
+          </table>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 6px", flexWrap: "wrap" }}>
+          <div style={{ fontWeight: 800, color: C.navy }}>Casos {sel ? `de ${sel.supervisor || "(CECO sin supervisor)"}` : ""} <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· {detalle.length}</span></div>
+          {(sel || proc) && <a style={{ cursor: "pointer", fontSize: 12.5, color: C.navy }} onClick={() => { setSel(null); setProc(""); }}>Ver todos</a>}
+          <select style={inp} value={est} onChange={(e) => setEst(e.target.value)}><option value="">Todos los estados</option>
+            {Object.entries(GC_ESTADOS).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
+          <span style={{ flex: 1 }} /><button style={btn(true)} onClick={exportar}>Exportar (CSV)</button>
+        </div>
+        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1000 }}>
+            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Proceso", "Referencia", "CECO", "Supervisor", "Inicio", "Límite", "Resuelto", "Cómo", "Estado"].map((h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>)}</tr></thead>
+            <tbody>{detalle.slice(0, 500).map((c) => { const [t, col, fondo] = GC_ESTADOS[c.estado] || [c.estado, C.suave, C.fondo]; return (
+              <tr key={c.proceso + c.caso_id + (c.supervisor_email || "")}>
+                <td style={celda}>{c.proceso_nombre}</td><td style={{ ...celda, fontWeight: 700 }}>{c.referencia}</td><td style={celda}>{c.ceco || "—"}</td>
+                <td style={celda}>{c.supervisor || <span style={{ color: C.rojo }}>(sin supervisor)</span>}</td>
+                <td style={celda}>{fechaHora(c.inicio)}</td><td style={celda}>{fechaHora(c.limite)}</td><td style={celda}>{fechaHora(c.resuelto_at)}</td>
+                <td style={{ ...celda, color: C.suave }}>{c.fallido ? "con penalidad / sin comprobante" : como(c)}</td>
+                <td style={celda}><span style={{ background: fondo, color: col, borderRadius: 20, padding: "2px 9px", fontWeight: 700, fontSize: 11.5 }}>{t}</span>
+                  {c.solicitud_motivo ? <div style={{ fontSize: 11, color: C.tenue }}>{c.solicitud_motivo}</div> : null}</td>
+              </tr>); })}</tbody>
+          </table>
+          {detalle.length > 500 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 500 de {detalle.length}: usa «Exportar» para ver todos.</div>}
+        </div>
+      </>}
     </div>
   );
 }
