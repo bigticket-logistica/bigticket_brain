@@ -129,6 +129,12 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
           <button className={`mt-chip ${vista === "accesos" ? "on" : ""}`} onClick={() => setVista("accesos")}>👁 Quién ve qué · 🔔 avisos y sonidos · ↺ reemplazos</button>
         </div>
       </div>
+      <div className="mt-card" style={{ padding: "10px 14px" }}>
+        {titulo("📊 Indicadores")}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <button className={`mt-chip ${vista === "gc" ? "on" : ""}`} onClick={() => setVista("gc")}>🎯 Gestión Cliente: reglas</button>
+        </div>
+      </div>
       <div className="mt-card" style={{ padding: "10px 14px", borderColor: esCA ? "#FF6600" : undefined }}>
         {titulo("🛠️ Cuidado de Activo", "#c2410c")}
         {grupos.map((g) => (
@@ -153,6 +159,7 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
       {vista === "lideres" && <Lideres quien={quien} />}
       {vista === "categorias" && <CategoriasObs quien={quien} />}
       {vista === "accesos" && <MantAccesosCL usuario={usuario} />}
+      {vista === "gc" && <GestionClienteReglas quien={quien} usuario={usuario} />}
       {esCA && (
         <div>
           <div className="mt-sub">Cuidado de Activo › {(CA_MANTENEDORES.find((x) => "ca:" + x[0] === vista) || [])[2]} › <b>{(CA_MANTENEDORES.find((x) => "ca:" + x[0] === vista) || [])[1]}</b></div>
@@ -922,6 +929,178 @@ function Supervisores({ quien }) {
 }
 
 // ── Centros de colecta (first mile) ────────────────────────────────────────
+// ═══ Indicadores › Gestión Cliente: reglas (04-12-2026) ═══
+// Todo lo que define el indicador se cambia aquí, sin desarrollo: procesos (plazo, domingos, qué es «resuelto»,
+// penalidad, anulados), reglas generales (mes, CECO con dos supervisores, promedios, meta y colores) y justificaciones
+// (quién aprueba, plazo y motivos). Se escribe solo por funciones (fn_gc_*) y cada cambio queda en gc_cambios_cl.
+const GC_RESUELTO = [["cualquiera", "Cualquiera (lo primero)"], ["bitacora", "Solo bitácora"], ["resultado", "Solo resultado real"]];
+const GC_RESULTADO = {
+  pnr_meli: "comprobante cargado en MELI", postventa_ol: "respuesta enviada al cliente",
+  aud_limpieza: "auditoría realizada", aud_programada: "auditoría realizada", cierre_bitacora: "—",
+};
+const GC_REGLAS = [
+  ["gc_desde", "Rige desde", "fecha", "Antes de esta fecha el indicador es marcha blanca."],
+  ["gc_mes_por", "Mes del caso", [["vencimiento", "Mes del vencimiento"], ["creacion", "Mes de creación"]], ""],
+  ["gc_ceco_dos", "CECO con dos supervisores", [["ambos", "El caso cuenta para ambos"], ["repartir", "Se reparte (medio caso a cada uno)"]], ""],
+  ["gc_jefes_promedio", "Resultado de cada jefe zonal", [["simple", "Promedio simple de sus supervisores"], ["ponderado", "Ponderado por cantidad de casos"]], ""],
+  ["gc_total_promedio", "Resultado total (subgerencia)", [["supervisores", "Promedio de todos los supervisores"], ["jefes", "Promedio de las zonas"]], ""],
+  ["gc_meta", "Meta (verde desde, %)", "num", ""],
+  ["gc_amarillo", "Amarillo desde (%)", "num", "Bajo este valor se muestra en rojo."],
+];
+function GestionClienteReglas({ quien, usuario }) {
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [nuevoMotivo, setNuevoMotivo] = useState("");
+  const mesHoy = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 8) + "01";
+  const cargar = async () => {
+    const [procesos, cfg, motivos, cambios, zonas] = await Promise.all([
+      apiSuave("gc_procesos_cl?select=*&order=orden", null),
+      apiSuave("ca_config_cl?clave=like.gc_*&select=clave,valor", []),
+      apiSuave("gc_motivos_cl?select=*&order=orden,nombre", []),
+      apiSuave("gc_cambios_cl?select=*&order=id.desc&limit=40", []),
+      apiSuave(`rpc/fn_gc_resumen_zonas?p_mes=${mesHoy}`, []),
+    ]);
+    setD({ procesos, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])), motivos: motivos || [], cambios: cambios || [], zonas: zonas || [] });
+  };
+  useEffect(() => { cargar(); }, []);
+  if (d === null) return <div className="mt-card mt-sub">Cargando…</div>;
+  if (!d.procesos) return <div className="mt-card"><div className="mt-sub" style={{ color: AMBAR }}>Faltan los SQL 198 y 199 de Gestión Cliente.</div></div>;
+  const yo = String((usuario && usuario.email) || "").toLowerCase();
+  const puede = String(d.cfg.gc_editores || "").toLowerCase().split(/[,\s]+/).includes(yo);
+  const hecho = async (f, texto) => {
+    setMsg("");
+    try { await f(); setMsg("✓ " + texto); await cargar(); }
+    catch (e) { setMsg("No se pudo guardar: " + e.message); await cargar(); }
+  };
+  const proc = (p, campo, valor) => hecho(() => rpc("fn_gc_proceso_guardar", { p_codigo: p.codigo, p_campo: campo, p_valor: String(valor), p_por: quien }), `${p.nombre}: guardado`);
+  const regla = (clave, valor, etiqueta) => hecho(() => rpc("fn_gc_config_guardar", { p_clave: clave, p_valor: String(valor).trim(), p_por: quien }), `${etiqueta}: guardado`);
+  const motivo = (m, cambios) => hecho(() => rpc("fn_gc_motivo_guardar", { p_codigo: m.codigo || null, p_nombre: cambios.nombre ?? m.nombre, p_activo: cambios.activo ?? m.activo ?? true, p_orden: Number(cambios.orden ?? m.orden ?? 100), p_por: quien }), "Motivo guardado");
+  const chk = (p, campo, aplica = true) => aplica
+    ? <input type="checkbox" disabled={!puede || (p.codigo === "cierre_bitacora" && campo === "activo")} checked={!!p[campo]} onChange={(e) => proc(p, campo, e.target.checked)} />
+    : <span style={{ color: "#cbd5e1" }}>—</span>;
+  const color = (pct) => pct == null ? "#94a3b8" : pct >= Number(d.cfg.gc_meta || 95) ? VERDE : pct >= Number(d.cfg.gc_amarillo || 85) ? AMBAR : ROJO;
+  const fmt = (x) => x == null ? "—" : String(x).replace(".", ",");
+  return (
+    <div>
+      <div className="mt-card">
+        <div className="mt-tit">🎯 Gestión Cliente: reglas del indicador</div>
+        <div className="mt-sub">
+          Cada tarea con plazo de un supervisor es un caso (vale 1). % = (cumple + justificado) ÷ casos del mes sin contar los pendientes.
+          Todo lo de esta pantalla cambia el indicador al momento, también para los meses anteriores, y queda en el historial con quién y cuándo.
+          {puede ? "" : " Solo pueden editar las personas autorizadas (gc_editores); tú puedes verlo."}
+        </div>
+        {msg && <div className="mt-msg" style={{ color: msg.startsWith("✓") ? VERDE : ROJO }}>{msg}</div>}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", margin: "4px 0 2px" }}>
+          {d.zonas.map((z) => (
+            <div key={z.zona} style={{ border: "1px solid #e6e9ef", borderRadius: 10, padding: "8px 14px", minWidth: 120 }}>
+              <div style={{ fontSize: 10.5, color: "#64748b", fontWeight: 700 }}>{z.zona} · este mes</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: color(z.pct) }}>{z.pct == null ? "—" : fmt(z.pct) + " %"}</div>
+              <div style={{ fontSize: 10.5, color: "#94a3b8" }}>{fmt(z.casos)} casos · {z.supervisores} sup.</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-card">
+        <div className="mt-tit">1 · Procesos</div>
+        <div className="mt-sub">
+          <b>Resuelto por</b>: «Solo bitácora» = cuenta solo la respuesta del supervisor en su bitácora · «Solo resultado real» = cuenta solo el resultado (columna de la derecha) ·
+          «Cualquiera» = lo primero que ocurra. <b>Sin domingos</b>: el plazo no corre los domingos. <b>Penalidad = no cumple</b>: un PNR que MELI deja con penalidad o sin
+          comprobante es no cumple aunque se haya respondido. <b>Anulados cuentan</b>: incluir los PNR que MELI anuló sin comprobante.
+          <b> Justif. de Cuidado de Activo</b>: una auditoría no realizada y justificada por Cuidado de Activo cuenta como justificada.
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="mt-tabla">
+            <thead><tr><th>Proceso</th><th>Activo</th><th>Plazo (horas)</th><th>Sin domingos</th><th>Resuelto por</th><th>Resultado real</th><th>Penalidad = no cumple</th><th>Anulados cuentan</th><th>Justif. de Cuidado de Activo</th></tr></thead>
+            <tbody>
+              {d.procesos.map((p) => (
+                <tr key={p.codigo} style={{ opacity: p.activo ? 1 : 0.55 }}>
+                  <td><b style={{ color: NAVY }}>{p.nombre}</b><div style={{ fontSize: 10.5, color: "#94a3b8" }}>{p.nota}</div></td>
+                  <td>{chk(p, "activo")}</td>
+                  <td><input className="mt-in" type="number" min="1" style={{ width: 80 }} defaultValue={p.sla_horas} disabled={!puede} key={"sla" + p.sla_horas}
+                             onBlur={(e) => Number(e.target.value) !== Number(p.sla_horas) && proc(p, "sla_horas", e.target.value)} /></td>
+                  <td>{chk(p, "sin_domingos")}</td>
+                  <td><select className="mt-in" value={p.resuelto_por} disabled={!puede} onChange={(e) => proc(p, "resuelto_por", e.target.value)}>
+                    {GC_RESUELTO.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+                  <td style={{ fontSize: 11.5, color: "#475569" }}>{GC_RESULTADO[p.codigo] || "—"}</td>
+                  <td>{chk(p, "penalidad_no_cumple", p.codigo === "pnr_meli")}</td>
+                  <td>{chk(p, "anulados_cuentan", p.codigo === "pnr_meli")}</td>
+                  <td>{chk(p, "just_ca_cuenta", p.codigo.startsWith("aud_"))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-sub" style={{ marginTop: 8, color: "#94a3b8" }}>El cierre de bitácora no se puede activar hasta que exista su registro por supervisor. Cambiar un plazo recalcula el límite de todos los casos.</div>
+      </div>
+
+      <div className="mt-card">
+        <div className="mt-tit">2 · Reglas generales</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 12, marginTop: 8 }}>
+          {GC_REGLAS.map(([k, et, tipo, ayuda]) => (
+            <label key={k} className="mt-lbl">{et}
+              {Array.isArray(tipo)
+                ? <select className="mt-in" value={d.cfg[k] || ""} disabled={!puede} onChange={(e) => regla(k, e.target.value, et)}>
+                    {tipo.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+                : <input className="mt-in" type={tipo === "fecha" ? "date" : "number"} defaultValue={d.cfg[k] || ""} key={k + (d.cfg[k] || "")} disabled={!puede}
+                         onBlur={(e) => e.target.value && e.target.value !== d.cfg[k] && regla(k, e.target.value, et)} />}
+              {ayuda && <span style={{ fontWeight: 400, color: "#94a3b8" }}>{ayuda}</span>}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-card">
+        <div className="mt-tit">3 · Justificaciones</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 12, marginTop: 8 }}>
+          <label className="mt-lbl">Quién las aprueba (correos separados por coma)
+            <input className="mt-in" defaultValue={d.cfg.gc_justifican || ""} key={"j" + (d.cfg.gc_justifican || "")} disabled={!puede}
+                   onBlur={(e) => e.target.value.trim() !== (d.cfg.gc_justifican || "") && regla("gc_justifican", e.target.value, "Quién aprueba")} /></label>
+          <label className="mt-lbl">Plazo para pedirla después del vencimiento (horas)
+            <input className="mt-in" type="number" min="0" defaultValue={d.cfg.gc_just_plazo_h || ""} key={"p" + (d.cfg.gc_just_plazo_h || "")} disabled={!puede}
+                   onBlur={(e) => e.target.value && e.target.value !== d.cfg.gc_just_plazo_h && regla("gc_just_plazo_h", e.target.value, "Plazo para pedirla")} /></label>
+        </div>
+        <div className="mt-lbl" style={{ marginTop: 14 }}>Motivos</div>
+        <table className="mt-tabla" style={{ maxWidth: 720, marginTop: 4 }}>
+          <thead><tr><th>Orden</th><th>Motivo</th><th>Activo</th></tr></thead>
+          <tbody>
+            {d.motivos.map((m) => (
+              <tr key={m.codigo} style={{ opacity: m.activo ? 1 : 0.55 }}>
+                <td><input className="mt-in" type="number" style={{ width: 64 }} defaultValue={m.orden} key={"o" + m.orden} disabled={!puede}
+                           onBlur={(e) => Number(e.target.value) !== m.orden && motivo(m, { orden: e.target.value })} /></td>
+                <td><input className="mt-in" style={{ width: "100%" }} defaultValue={m.nombre} key={"n" + m.nombre} disabled={!puede}
+                           onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== m.nombre && motivo(m, { nombre: e.target.value })} /></td>
+                <td><input type="checkbox" checked={!!m.activo} disabled={!puede} onChange={(e) => motivo(m, { activo: e.target.checked })} /></td>
+              </tr>
+            ))}
+            {puede && (
+              <tr>
+                <td></td>
+                <td><input className="mt-in" style={{ width: "100%" }} placeholder="Nuevo motivo" value={nuevoMotivo} onChange={(e) => setNuevoMotivo(e.target.value)} /></td>
+                <td><button className="mt-btn pri" disabled={!nuevoMotivo.trim()} onClick={async () => { await motivo({ codigo: null, activo: true, orden: (d.motivos.length + 1) * 10 }, { nombre: nuevoMotivo }); setNuevoMotivo(""); }}>Agregar</button></td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-card">
+        <div className="mt-tit">Historial de cambios</div>
+        {d.cambios.length ? (
+          <table className="mt-tabla" style={{ marginTop: 6 }}>
+            <thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Antes</th><th>Después</th></tr></thead>
+            <tbody>{d.cambios.map((c) => (
+              <tr key={c.id}>
+                <td style={{ whiteSpace: "nowrap" }}>{new Date(c.at).toLocaleString("es-CL", { timeZone: "America/Santiago", dateStyle: "short", timeStyle: "short" })}</td>
+                <td>{c.por}</td><td>{c.clave}{c.campo ? " · " + c.campo : ""}</td><td style={{ color: "#94a3b8" }}>{c.antes ?? "—"}</td><td><b>{c.despues ?? "—"}</b></td>
+              </tr>))}</tbody>
+          </table>
+        ) : <div className="mt-sub">Todavía no hay cambios.</div>}
+      </div>
+    </div>
+  );
+}
+
 function CentrosColecta({ quien }) {
   const [filas, setFilas] = useState(null);
   const [cecos, setCecos] = useState([]);
