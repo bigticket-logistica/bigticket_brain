@@ -1532,7 +1532,7 @@ function DetalleAuditoria({ a, quien, onListo }) {
           <div style={{ fontSize: 13 }}>
             <div style={{ fontWeight: 800, color: C.navy, marginBottom: 4 }}>Checklist</div>
             {(d.checklist || []).length === 0 ? <div style={{ color: C.tenue }}>Sin respuestas.</div> :
-              d.checklist.map((c, i) => <div key={i} style={{ color: c.cumple ? C.texto : C.rojo, fontWeight: c.cumple ? 400 : 700 }}>{c.cumple ? "✓" : "✗ Hallazgo:"} {c.pregunta}</div>)}
+              d.checklist.map((c, i) => <div key={i} style={{ color: c.cumple ? C.texto : C.rojo, fontWeight: c.cumple ? 400 : 700 }}>{c.cumple ? "✓" : "✗ Hallazgo:"} {c.pregunta}{c.respuesta ? <span style={{ color: c.cumple ? C.suave : C.rojo }}>: {c.respuesta}</span> : null}</div>)}
           </div>
           <div style={{ fontSize: 13 }}>
             <div style={{ fontWeight: 800, color: C.navy, marginBottom: 4 }}>¿Amerita reparación?</div>
