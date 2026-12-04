@@ -63,6 +63,64 @@ const ETAPA_CORTA = {
 };
 
 // ─── VISOR DOCUMENTO ────────────────────────────────────────────────
+// ─── IMAGEN AMPLIADA CON GIRO ─────────────────────────────────────────────
+// Muchas fotos llegan rotadas desde el celular. Los botones giran la imagen de
+// a 90° solo para verla: el archivo guardado NO se modifica. La imagen se
+// re-encaja en el espacio disponible en cada giro, para que una foto apaisada
+// girada a vertical no quede cortada.
+function ImagenGirable({ src, alt, maxAltoVh = 75, fondo = "#111", radio = 0 }) {
+  const cajaRef = useRef(null);
+  const imgRef = useRef(null);
+  const [giro, setGiro] = useState(0);         // 0, 90, 180 o 270
+  const [nat, setNat] = useState(null);        // tamaño real de la imagen { w, h }
+  const [ancho, setAncho] = useState(0);       // ancho disponible
+  useEffect(() => { setGiro(0); setNat(null); }, [src]);
+  useEffect(() => {
+    const medir = () => setAncho(cajaRef.current ? cajaRef.current.clientWidth : 0);
+    medir();
+    window.addEventListener("resize", medir);
+    return () => window.removeEventListener("resize", medir);
+  }, []);
+  // Si la imagen ya estaba en caché, el evento onLoad puede no alcanzar a dispararse.
+  useEffect(() => {
+    const im = imgRef.current;
+    if (im && im.complete && im.naturalWidth) setNat({ w: im.naturalWidth, h: im.naturalHeight });
+  }, [src]);
+  const deLado = giro % 180 !== 0;
+  const altoMax = (typeof window !== "undefined" ? window.innerHeight : 800) * maxAltoVh / 100;
+  let w = 0, h = 0;
+  if (nat && ancho) {
+    const huellaAncho = deLado ? nat.h : nat.w;   // lo que ocupa una vez girada
+    const huellaAlto = deLado ? nat.w : nat.h;
+    const esc = Math.min(ancho / huellaAncho, altoMax / huellaAlto);
+    w = nat.w * esc; h = nat.h * esc;
+  }
+  const girar = (d) => setGiro((g) => (g + d + 360) % 360);
+  const btn = { background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.28)", color: "#fff",
+    borderRadius: 8, padding: "6px 12px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "'Open Sans',sans-serif" };
+  return (
+    <div style={{ width: "100%" }} onClick={(e) => e.stopPropagation()}>
+      <div ref={cajaRef} style={{ width: "100%", display: "flex", justifyContent: "center", background: fondo, borderRadius: radio, overflow: "hidden" }}>
+        <div style={{ position: "relative", width: nat ? (deLado ? h : w) : "100%", height: nat ? (deLado ? w : h) : 200 }}>
+          {!nat && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#aaa", fontSize: 12 }}>Cargando imagen…</div>}
+          <img ref={imgRef} src={src} alt={alt}
+            onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+            style={{ position: "absolute", left: "50%", top: "50%", width: w || 1, height: h || 1, maxWidth: "none",
+              visibility: nat ? "visible" : "hidden",
+              transform: `translate(-50%, -50%) rotate(${giro}deg)`, transition: "transform .2s ease" }} />
+        </div>
+      </div>
+      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 8, padding: "8px 0", background: fondo }}>
+        <button type="button" onClick={() => girar(-90)} style={btn} title="Girar a la izquierda">↺ Girar</button>
+        <button type="button" onClick={() => girar(90)} style={btn} title="Girar a la derecha">Girar ↻</button>
+        {giro !== 0 && (
+          <button type="button" onClick={() => setGiro(0)} style={{ ...btn, background: "transparent" }}>Original</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function VisorDoc({ url, label }) {
   const [ampliado, setAmpliado] = useState(false);
   const esPDF = url && url.toLowerCase().includes(".pdf");
@@ -91,7 +149,7 @@ function VisorDoc({ url, label }) {
             {esPDF ? (
               <iframe src={pdfViewerUrl} style={{ width: "100%", height: "75vh", border: "none" }} title={label} />
             ) : (
-              <img src={url} alt={label} style={{ width: "100%", maxHeight: "75vh", objectFit: "contain", background: "#111" }} />
+              <ImagenGirable src={url} alt={label} maxAltoVh={72} />
             )}
           </div>
         </div>
@@ -2812,7 +2870,9 @@ function EvidenciaMinuta({ minuta }) {
         <div onClick={() => setZoom(null)}
           style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.85)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 12, padding: 20 }}>
           <div style={{ color: "#fff", fontSize: 13, fontWeight: 700 }}>{zoom.etiqueta} · clic para cerrar</div>
-          <img src={zoom.url} alt={zoom.etiqueta} style={{ maxWidth: "92vw", maxHeight: "80vh", objectFit: "contain", borderRadius: 8 }} />
+          <div style={{ width: "100%", maxWidth: "92vw" }}>
+            <ImagenGirable src={zoom.url} alt={zoom.etiqueta} maxAltoVh={72} fondo="transparent" radio={8} />
+          </div>
           <a href={zoom.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
             style={{ color: "#9ec5ff", fontSize: 12.5, fontWeight: 700 }}>Abrir en pestaña nueva ↗</a>
         </div>
