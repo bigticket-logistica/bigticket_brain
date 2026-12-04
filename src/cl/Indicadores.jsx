@@ -4,7 +4,7 @@
 // Las justificadas de devoluciones son automáticas (las del Maestro). Supervisor = el de su CECO (fuente única).
 // Gestión Cliente (04-12-2026): casos con plazo por supervisor (vw_gc_casos_cl, fn_gc_resumen, fn_gc_resumen_zonas); las
 // reglas se editan en Mantenedor › Indicadores › Gestión Cliente. Transportista: en construcción.
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 const CL_URL = "https://hmowsazntdjtsvdfgutn.supabase.co";
 const CL_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhtb3dzYXpudGRqdHN2ZGZndXRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MTc4NzgsImV4cCI6MjEwMDQ5Mzg3OH0.xAJokU0eFhof--d8R4uCRBr2-CJLzC5re0w1IPRqQR8";
@@ -26,7 +26,7 @@ const sumarDias = (d, k) => { const x = new Date(d + "T12:00:00"); x.setDate(x.g
 const colorNs = (v) => (v === null || v === undefined ? C.tenue : v >= 99 ? C.verde : v >= 97 ? C.ambar : C.rojo);
 const celda = { padding: "7px 9px", borderBottom: `1px solid ${C.borde}`, fontSize: 12.5 };
 
-export default function IndicadoresCL() {
+export default function IndicadoresCL({ usuario } = {}) {
   const [vista, setVista] = useState("ns");
   return (
     <div className="pg">
@@ -35,7 +35,7 @@ export default function IndicadoresCL() {
       <div style={{ display: "flex", gap: 6, margin: "8px 0 14px", flexWrap: "wrap" }}>
         {[["ns", "NS Operaciones"], ["gc", "Gestión Cliente"], ["tr", "Transportista"]].map(([k, t]) => <button key={k} style={btn(vista !== k)} onClick={() => setVista(k)}>{t}</button>)}
       </div>
-      {vista === "ns" ? <NsOperaciones /> : vista === "gc" ? <GestionCliente /> : (
+      {vista === "ns" ? <NsOperaciones /> : vista === "gc" ? <GestionCliente usuario={usuario} /> : (
         <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 30, textAlign: "center", color: C.suave }}>
           <div style={{ fontWeight: 800, color: C.navy, fontSize: 15, marginBottom: 6 }}>Transportista</div>
           En construcción: falta definir qué mide y cómo se ve en el portal del transportista.
@@ -175,11 +175,17 @@ const GC_ESTADOS = {
   no_cumple: ["No cumple", C.rojo, C.rojoT], pendiente: ["Pendiente", C.suave, C.fondo],
 };
 const fechaHora = (t) => (t ? new Date(t).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-function GestionCliente() {
+function GestionCliente({ usuario }) {
   const [mes, setMes] = useState(hoyCL().slice(0, 7));
   const [cfg, setCfg] = useState({});
   const [res, setRes] = useState(null), [zon, setZon] = useState([]), [casos, setCasos] = useState([]), [err, setErr] = useState("");
   const [proc, setProc] = useState(""), [est, setEst] = useState(""), [sel, setSel] = useState(null);
+  const [sub, setSub] = useState("resumen"), [sols, setSols] = useState([]), [motivos, setMotivos] = useState([]), [recarga, setRecarga] = useState(0);
+  const puedeJustificar = String(cfg.gc_justifican || "").toLowerCase().replace(/\s/g, "").split(",").includes(String((usuario && usuario.email) || "").toLowerCase());
+  useEffect(() => {
+    leerTodo("vw_gc_solicitudes_cl?estado=eq.solicitada&select=*&order=solicitada_at").then(setSols).catch(() => setSols([]));
+    leerTodo("gc_motivos_cl?activo=eq.true&select=codigo,nombre&order=orden,nombre").then(setMotivos).catch(() => {});
+  }, [recarga]);
   useEffect(() => {
     leerTodo("ca_config_cl?or=(clave.like.gc_*,clave.like.ns_jefe_*)&select=clave,valor")
       .then((l) => setCfg(Object.fromEntries(l.map((x) => [x.clave, x.valor])))).catch(() => {});
@@ -191,7 +197,7 @@ function GestionCliente() {
       leerTodo(`vw_gc_casos_cl?mes=eq.${d0}&select=proceso,proceso_nombre,caso_id,referencia,ceco,supervisor_email,supervisor,inicio,limite,resuelto_at,resuelto_bit,resuelto_res,fallido,estado,peso,solicitud_estado,solicitud_motivo&order=limite.desc`)])
       .then(([r, z, c]) => { setRes(r || []); setZon(z || []); setCasos(c || []); })
       .catch((e) => { setRes([]); setErr(e.message.includes("does not exist") ? "Faltan los SQL 198 y 199 de Gestión Cliente." : e.message); });
-  }, [mes]);
+  }, [mes, recarga]);
   const meta = Number(cfg.gc_meta || 95), amarillo = Number(cfg.gc_amarillo || 85);
   const color = (v) => (v === null || v === undefined ? C.tenue : v >= meta ? C.verde : v >= amarillo ? C.ambar : C.rojo);
   const marchaBlanca = cfg.gc_desde && `${mes}-01` < cfg.gc_desde;
@@ -223,8 +229,26 @@ function GestionCliente() {
       </div>
       {marchaBlanca && <div style={{ background: C.ambarT, color: C.ambar, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, fontWeight: 700, marginBottom: 12 }}>
         Marcha blanca: el indicador rige desde el {cfg.gc_desde.split("-").reverse().join("-")}. Estos números son informativos.</div>}
+      <div style={{ display: "flex", gap: 18, borderBottom: `1px solid ${C.borde}`, marginBottom: 12 }}>
+        {[["resumen", "Resumen"], ["solicitudes", "Solicitudes de justificación"]].map(([k, t]) => (
+          <a key={k} onClick={() => setSub(k)} style={{ cursor: "pointer", padding: "6px 2px", fontWeight: 700, fontSize: 13, color: sub === k ? C.navy : C.suave, borderBottom: sub === k ? `3px solid ${C.naranja}` : "3px solid transparent" }}>
+            {t}{k === "solicitudes" && <span style={{ marginLeft: 6, background: sols.length ? C.naranja : C.borde, color: sols.length ? "#fff" : C.suave, borderRadius: 20, padding: "1px 7px", fontSize: 11 }}>{sols.length}</span>}
+          </a>))}
+      </div>
       {err && <div style={{ color: C.rojo, fontWeight: 700, marginBottom: 10 }}>{err}</div>}
-      {res === null ? <div style={{ color: C.tenue }}>Calculando…</div> : <>
+      {sub === "solicitudes" && <SolicitudesGC sols={sols} casos={casos} motivos={motivos} puede={puedeJustificar} usuario={usuario} onListo={() => setRecarga((x) => x + 1)} />}
+      {sub === "resumen" && (res === null ? <div style={{ color: C.tenue }}>Calculando…</div> : <>
+        {(() => { const tot = zon.find((z) => z.zona === "TOTAL"); const k = (e) => casos.filter((c) => c.estado === e).reduce((a, c) => a + n(c.peso), 0);
+          const cerrados = casos.filter((c) => c.estado !== "pendiente").reduce((a, c) => a + n(c.peso), 0);
+          return (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
+              <div style={{ ...tarjeta, background: C.navy, color: "#fff" }}><div style={{ fontSize: 11, fontWeight: 700, opacity: 0.8 }}>CUMPLIMIENTO EMPRESA</div>
+                <div style={{ fontSize: 28, fontWeight: 800 }}>{pct(tot && tot.pct)}</div><div style={{ fontSize: 11.5, opacity: 0.8 }}>(cumple + justificado) ÷ casos</div></div>
+              <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>CASOS</div><div style={{ fontSize: 24, fontWeight: 800, color: C.navy }}>{fmt(cerrados)}</div><div style={{ fontSize: 11.5, color: C.tenue }}>{fmt(k("pendiente"))} en plazo (no cuentan)</div></div>
+              <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>CUMPLIMIENTO</div><div style={{ fontSize: 24, fontWeight: 800, color: C.verde }}>{fmt(k("cumple") + k("justificado"))}</div><div style={{ fontSize: 11.5, color: C.tenue }}>incluye {fmt(k("justificado"))} justificados</div></div>
+              <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>NO CUMPLIMIENTO</div><div style={{ fontSize: 24, fontWeight: 800, color: C.rojo }}>{fmt(k("no_cumple") + k("solicitud_enviada"))}</div><div style={{ fontSize: 11.5, color: C.tenue }}>{fmt(k("solicitud_enviada"))} con solicitud enviada</div></div>
+              <div style={{ ...tarjeta, cursor: "pointer" }} onClick={() => setSub("solicitudes")}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>SOLICITUDES PENDIENTES</div><div style={{ fontSize: 24, fontWeight: 800, color: sols.length ? C.naranja : C.navy }}>{sols.length}</div><div style={{ fontSize: 11.5, color: C.tenue }}>bandeja de justificación</div></div>
+            </div>); })()}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10, marginBottom: 12 }}>
           {zon.slice().sort((a, b) => ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(a.zona) - ["NORTE", "SUR", "SIN ZONA", "TOTAL"].indexOf(b.zona)).map((z) => (
             <div key={z.zona} style={{ ...tarjeta, background: z.zona === "TOTAL" ? "#eef4fb" : "#fff" }}>
@@ -280,7 +304,86 @@ function GestionCliente() {
           </table>
           {detalle.length > 500 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 500 de {detalle.length}: usa «Exportar» para ver todos.</div>}
         </div>
-      </>}
+      </>)}
+    </div>
+  );
+}
+
+// Bandeja de solicitudes y justificación directa (solo Control y Gestión: gc_justifican)
+function FormJustificar({ caso, motivoInicial, motivos, directa, usuario, onListo, onCancelar }) {
+  const [motivo, setMotivo] = useState(motivoInicial || ""), [nota, setNota] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  const enviar = async (decision) => {
+    if (!motivo.trim()) { setMsg("El motivo es obligatorio."); return; }
+    setBusy(true); setMsg("");
+    try { await rpc("fn_gc_resolver", { p_proceso: caso.proceso, p_caso_id: caso.caso_id, p_decision: decision, p_motivo: motivo, p_nota: nota, p_por: (usuario && usuario.email) || "" }); onListo(); }
+    catch (e) { setMsg(e.message); setBusy(false); }
+  };
+  const opciones = [...new Set([motivoInicial, ...motivos.map((m) => m.nombre)].filter(Boolean))];
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "6px 0" }}>
+      <select style={inp} value={motivo} onChange={(e) => setMotivo(e.target.value)}><option value="">Motivo…</option>{opciones.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+      <input style={{ ...inp, minWidth: 220 }} placeholder="Nota (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} />
+      <button style={btn(false)} disabled={busy} onClick={() => enviar("aprobada")}>{directa ? "Justificar" : "Aprobar"}</button>
+      {!directa && <button style={{ ...btn(true), color: C.rojo, borderColor: C.rojo }} disabled={busy} onClick={() => enviar("rechazada")}>Rechazar</button>}
+      <a style={{ cursor: "pointer", fontSize: 12.5, color: C.suave }} onClick={onCancelar}>Cancelar</a>
+      {msg && <span style={{ color: C.rojo, fontSize: 12.5, fontWeight: 700 }}>{msg}</span>}
+    </div>
+  );
+}
+function SolicitudesGC({ sols, casos, motivos, puede, usuario, onListo }) {
+  const [abierto, setAbierto] = useState(null), [ok, setOk] = useState("");
+  const listo = (t) => { setAbierto(null); setOk(t); onListo(); };
+  const noCumple = [];
+  const vistos = new Set();
+  for (const c of casos) { const k = c.proceso + "|" + c.caso_id; if (c.estado === "no_cumple" && !vistos.has(k)) { vistos.add(k); noCumple.push(c); } }
+  noCumple.sort((a, b) => new Date(b.limite) - new Date(a.limite));
+  const caja = { background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 14, marginBottom: 14, overflowX: "auto" };
+  const th = (h) => <th key={h} style={{ ...celda, color: C.suave }}>{h}</th>;
+  return (
+    <div>
+      {!puede && <div style={{ background: C.ambarT, color: C.ambar, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, fontWeight: 700, marginBottom: 12 }}>Solo Control y Gestión puede justificar (parámetro gc_justifican). Tú puedes ver la bandeja.</div>}
+      {ok && <div style={{ color: C.verde, fontWeight: 700, marginBottom: 10 }}>✓ {ok}</div>}
+      <div style={caja}>
+        <div style={{ fontWeight: 800, color: C.navy }}>Bandeja de solicitudes de justificación</div>
+        <div style={{ fontSize: 12, color: C.suave, margin: "2px 0 8px" }}>Llegan las solicitudes de supervisores, jefes zonales o subgerente. Al aprobar, el caso pasa a JUSTIFICADO y suma como cumple; al rechazar, queda NO CUMPLE. El motivo es obligatorio.</div>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Caso", "Proceso", "Supervisor", "Solicitado por", "Venció", "Motivo de la solicitud", "Acción"].map(th)}</tr></thead>
+          <tbody>
+            {sols.length === 0 && <tr><td colSpan={7} style={{ ...celda, color: C.tenue }}>No hay solicitudes pendientes.</td></tr>}
+            {sols.map((s) => (<Fragment key={s.id}>
+              <tr>
+                <td style={{ ...celda, fontWeight: 700 }}>{s.referencia || s.caso_id}</td><td style={celda}>{s.proceso_nombre || s.proceso}</td><td style={celda}>{s.supervisor || "—"}</td>
+                <td style={celda}>{s.solicitada_por_nombre}<div style={{ fontSize: 11, color: C.tenue }}>{fechaHora(s.solicitada_at)}</div></td>
+                <td style={celda}>{fechaHora(s.limite)}</td>
+                <td style={celda}><b>{s.motivo}</b>{s.comentario ? <div style={{ fontSize: 11.5, color: C.suave }}>{s.comentario}</div> : null}</td>
+                <td style={celda}>{puede && abierto !== "s" + s.id && <button style={btn(true)} onClick={() => setAbierto("s" + s.id)}>Revisar</button>}</td>
+              </tr>
+              {abierto === "s" + s.id && <tr key={"f" + s.id}><td colSpan={7} style={{ ...celda, background: "#f8fafc" }}>
+                <FormJustificar caso={s} motivoInicial={s.motivo} motivos={motivos} usuario={usuario} onListo={() => listo(`${s.referencia || s.caso_id}: resuelta`)} onCancelar={() => setAbierto(null)} /></td></tr>}
+            </Fragment>))}
+          </tbody>
+        </table>
+      </div>
+      <div style={caja}>
+        <div style={{ fontWeight: 800, color: C.navy }}>Justificación directa (sin solicitud) <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· {noCumple.length} casos no cumple del mes</span></div>
+        <div style={{ fontSize: 12, color: C.suave, margin: "2px 0 8px" }}>Control y Gestión también puede justificar cualquier caso NO CUMPLE directamente, registrando el motivo.</div>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Caso", "Proceso", "CECO", "Supervisor", "Venció", "Resuelto", "Acción"].map(th)}</tr></thead>
+          <tbody>
+            {noCumple.length === 0 && <tr><td colSpan={7} style={{ ...celda, color: C.tenue }}>No hay casos no cumple en este mes.</td></tr>}
+            {noCumple.slice(0, 300).map((c) => { const k = "d" + c.proceso + c.caso_id; return (<Fragment key={k}>
+              <tr>
+                <td style={{ ...celda, fontWeight: 700 }}>{c.referencia}</td><td style={celda}>{c.proceso_nombre}</td><td style={celda}>{c.ceco || "—"}</td><td style={celda}>{c.supervisor || "(sin supervisor)"}</td>
+                <td style={celda}>{fechaHora(c.limite)}</td><td style={celda}>{c.fallido ? "con penalidad" : fechaHora(c.resuelto_at)}</td>
+                <td style={celda}>{puede && abierto !== k && <button style={btn(true)} onClick={() => setAbierto(k)}>Justificar directo</button>}</td>
+              </tr>
+              {abierto === k && <tr key={"f" + k}><td colSpan={7} style={{ ...celda, background: "#f8fafc" }}>
+                <FormJustificar caso={c} motivos={motivos} directa usuario={usuario} onListo={() => listo(`${c.referencia}: justificado`)} onCancelar={() => setAbierto(null)} /></td></tr>}
+            </Fragment>); })}
+          </tbody>
+        </table>
+        {noCumple.length > 300 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 300 de {noCumple.length}.</div>}
+      </div>
     </div>
   );
 }
