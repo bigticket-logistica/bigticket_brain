@@ -150,7 +150,7 @@ export default function CuidadoActivoCL({ usuario, sub }) {
   if (sub === "ca_uso") return <UsoTabs quien={quien} />;
   if (sub === "ca_mantenciones") return <Mantenciones quien={quien} />;
   if (sub === "ca_reparaciones") return <Reparaciones quien={quien} />;
-  if (sub === "ca_siniestros") return <Siniestros quien={quien} />;
+  if (sub === "ca_siniestros") return <SiniestrosYDanos quien={quien} />;
   if (sub === "ca_gastos") return <GastosTabs quien={quien} />;
   if (sub === "ca_auditorias") return <AudTabs quien={quien} />;
   if (sub === "ca_nosalidas") return <NoSalidas />;
@@ -2817,6 +2817,122 @@ const SIN_ESTADO = { abierto: ["Abierto", C.ambarT, C.ambar], en_taller: ["En ta
 // Listas de la hoja «VALIDACIÓN DATOS» del seguimiento de Adriana
 const SIN_CAUSANTE = ["Chofer", "Tercero involucrado"];
 const SIN_TRIP = ["Propia", "Externo"];
+// Siniestros + «Daños detectados» (04-12-2026): el historial de daños de Maycol (ca_danos_cl) y los nuevos
+function SiniestrosYDanos({ quien }) {
+  const [v, setV] = useState("siniestros");
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+        {[["siniestros", "Siniestros"], ["danos", "Daños detectados"]].map(([k, t]) => (
+          <button key={k} onClick={() => setV(k)} style={{ ...btn(v === k ? undefined : "sec"), borderRadius: 20 }}>{t}</button>))}
+      </div>
+      {v === "siniestros" ? <Siniestros quien={quien} /> : <DanosDetectados quien={quien} />}
+    </div>
+  );
+}
+const DANO_VACIO = { id: null, patente: "", fecha: new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" }), chofer: "", region: "", elemento: "", descripcion: "", responsable: "CHOFER" };
+function DanosDetectados({ quien }) {
+  const celda = { padding: "7px 9px", borderBottom: `1px solid ${C.borde}`, fontSize: 12.5, verticalAlign: "top" };
+  const [filas, setFilas] = useState(null);
+  const [f, setF] = useState({ texto: "", resp: "", region: "", anio: "", anulados: false });
+  const [form, setForm] = useState(null);
+  const [msg, setMsg] = useState("");
+  const cargar = () => api("ca_danos_cl?select=*&order=fecha.desc,id.desc&limit=5000").then(setFilas).catch(() => setFilas([]));
+  useEffect(() => { cargar(); }, []);
+  if (filas === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
+  const anios = [...new Set(filas.map((x) => String(x.fecha).slice(0, 4)))].sort().reverse();
+  const regiones = [...new Set(filas.map((x) => x.region).filter(Boolean))].sort();
+  const t = f.texto.trim().toUpperCase();
+  const vis = filas.filter((x) => (f.anulados || !x.anulado) && (!f.resp || x.responsable === f.resp) && (!f.region || x.region === f.region)
+    && (!f.anio || String(x.fecha).startsWith(f.anio)) && (!t || `${x.folio} ${x.patente} ${x.chofer} ${x.elemento} ${x.descripcion}`.toUpperCase().includes(t)));
+  const guardar = async () => {
+    setMsg("");
+    try {
+      const folio = await rpc("fn_dano_guardar", { p_id: form.id, p_patente: form.patente, p_fecha: form.fecha, p_chofer: form.chofer, p_region: form.region,
+        p_elemento: form.elemento, p_descripcion: form.descripcion, p_responsable: form.responsable, p_por: quien });
+      setMsg(`✓ Daño ${folio} guardado`); setForm(null); cargar();
+    } catch (e) { setMsg("No se pudo guardar: " + e.message); }
+  };
+  const anular = async (x) => {
+    const nota = window.prompt(`¿Por qué se anula el daño ${x.folio} (${x.patente})?`);
+    if (!nota) return;
+    try { await rpc("fn_dano_anular", { p_id: x.id, p_nota: nota, p_por: quien }); setMsg(`✓ ${x.folio} anulado`); cargar(); } catch (e) { setMsg(e.message); }
+  };
+  const exportar = () => {
+    const filasCsv = [["Folio", "Fecha", "Patente", "Chofer", "Región", "Elemento", "Descripción", "Responsable", "Origen", "Anulado"],
+      ...vis.map((x) => [x.folio, x.fecha, x.patente, x.chofer, x.region, x.elemento, x.descripcion, x.responsable, x.origen === "historico" ? "Historial de Maycol" : "Brain", x.anulado ? `Sí: ${x.anulado_nota || ""}` : ""])];
+    const csv = "﻿" + filasCsv.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "danos_detectados.csv"; a.click();
+  };
+  const campo = (k, t2, props = {}) => (
+    <label style={{ fontSize: 12, color: C.suave, display: "flex", flexDirection: "column", gap: 3 }}>{t2}
+      <input style={{ ...inp, width: "100%" }} value={form[k] ?? ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} {...props} /></label>);
+  const porResp = vis.reduce((m, x) => { m[x.responsable || "—"] = (m[x.responsable || "—"] || 0) + 1; return m; }, {});
+  return (
+    <div>
+      <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12, marginBottom: 12 }}>
+        <div style={{ fontWeight: 800, color: C.navy }}>Daños detectados</div>
+        <div style={{ fontSize: 12.5, color: C.suave, margin: "2px 0 10px" }}>Historial de daños de la flota (el que lleva Maycol desde 2023) y los que se registren desde ahora. Los siniestros con aseguradora siguen en «Siniestros».</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input style={{ ...inpFila, minWidth: 220 }} placeholder="Patente, chofer, elemento o folio" value={f.texto} onChange={(e) => setF({ ...f, texto: e.target.value })} />
+          <select style={inpFila} value={f.resp} onChange={(e) => setF({ ...f, resp: e.target.value })}><option value="">Todo responsable</option><option value="CHOFER">Chofer</option><option value="TERCERO">Tercero</option></select>
+          <select style={inpFila} value={f.region} onChange={(e) => setF({ ...f, region: e.target.value })}><option value="">Toda región</option>{regiones.map((r) => <option key={r}>{r}</option>)}</select>
+          <select style={inpFila} value={f.anio} onChange={(e) => setF({ ...f, anio: e.target.value })}><option value="">Todos los años</option>{anios.map((a) => <option key={a}>{a}</option>)}</select>
+          <label style={{ fontSize: 12.5, color: C.suave }}><input type="checkbox" checked={f.anulados} onChange={(e) => setF({ ...f, anulados: e.target.checked })} /> ver anulados</label>
+          <span style={{ flex: 1 }} />
+          <button style={btn("sec")} onClick={exportar}>Exportar (CSV)</button>
+          <button style={btn()} onClick={() => { setForm({ ...DANO_VACIO }); setMsg(""); }}>+ Registrar daño</button>
+        </div>
+        <div style={{ fontSize: 12, color: C.tenue, marginTop: 8 }}>{vis.length} daños · {Object.entries(porResp).map(([k, n]) => `${k.toLowerCase()}: ${n}`).join(" · ")}</div>
+      </div>
+      {msg && <div style={{ color: msg.startsWith("✓") ? C.verde : C.rojo, fontWeight: 700, marginBottom: 8 }}>{msg}</div>}
+      {form && (
+        <div style={{ background: "#fafbfd", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12, marginBottom: 12 }}>
+          <div style={{ fontWeight: 800, color: C.navy, marginBottom: 8 }}>{form.id ? `Editar daño ${form.folio}` : "Registrar daño"}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10 }}>
+            {campo("patente", "Patente *", { placeholder: "TCJV69" })}
+            {campo("fecha", "Fecha *", { type: "date" })}
+            {campo("chofer", "Chofer")}
+            {campo("region", "Región", { list: "danos-regiones", placeholder: "RM, V REGION…" })}
+            {campo("elemento", "Elemento dañado *", { placeholder: "FOCO TRASERO DERECHO" })}
+            <label style={{ fontSize: 12, color: C.suave, display: "flex", flexDirection: "column", gap: 3 }}>Responsable
+              <select style={{ ...inp, width: "100%" }} value={form.responsable || ""} onChange={(e) => setForm({ ...form, responsable: e.target.value })}>
+                <option value="CHOFER">Chofer</option><option value="TERCERO">Tercero</option><option value="">Sin definir</option></select></label>
+          </div>
+          <datalist id="danos-regiones">{regiones.map((r) => <option key={r} value={r} />)}</datalist>
+          <label style={{ fontSize: 12, color: C.suave, display: "flex", flexDirection: "column", gap: 3, marginTop: 10 }}>Descripción *
+            <textarea style={{ ...inp, width: "100%", minHeight: 60 }} value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} /></label>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button style={btn()} onClick={guardar}>Guardar</button><button style={btn("sec")} onClick={() => setForm(null)}>Cancelar</button>
+          </div>
+        </div>)}
+      <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 980 }}>
+          <thead><tr style={{ background: C.fondo, textAlign: "left" }}>
+            {["Folio", "Fecha", "Patente", "Chofer", "Región", "Elemento", "Descripción", "Responsable", ""].map((h) => <th key={h} style={{ ...celda, fontSize: 12, color: C.suave }}>{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {vis.length === 0 && <tr><td colSpan={9} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Nada con este filtro.</td></tr>}
+            {vis.slice(0, 800).map((x) => (
+              <tr key={x.id} style={{ opacity: x.anulado ? 0.5 : 1 }}>
+                <td style={{ ...celda, fontWeight: 700, color: C.navy }}>{x.folio}{x.origen === "historico" && <div style={{ fontSize: 10.5, color: C.tenue, fontWeight: 400 }}>historial</div>}</td>
+                <td style={{ ...celda, whiteSpace: "nowrap" }}>{fd(x.fecha)}</td>
+                <td style={{ ...celda, fontWeight: 800 }}>{x.patente}</td>
+                <td style={celda}>{x.chofer || "—"}</td><td style={celda}>{x.region || "—"}</td>
+                <td style={celda}>{x.elemento}</td><td style={{ ...celda, fontSize: 12.5 }}>{x.descripcion}{x.anulado && <div style={{ color: C.rojo, fontSize: 11.5 }}>Anulado: {x.anulado_nota}</div>}</td>
+                <td style={celda}>{x.responsable ? chip(x.responsable === "TERCERO" ? "Tercero" : x.responsable === "CHOFER" ? "Chofer" : x.responsable, x.responsable === "TERCERO" ? C.ambarT : C.fondo, x.responsable === "TERCERO" ? C.ambar : C.suave) : "—"}</td>
+                <td style={{ ...celda, whiteSpace: "nowrap" }}>{!x.anulado && <>
+                  <a style={{ cursor: "pointer", color: C.navy, fontSize: 12.5, marginRight: 10 }} onClick={() => { setForm({ ...x }); setMsg(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</a>
+                  <a style={{ cursor: "pointer", color: C.rojo, fontSize: 12.5 }} onClick={() => anular(x)}>Anular</a></>}</td>
+              </tr>))}
+          </tbody>
+        </table>
+        {vis.length > 800 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 800 de {vis.length}: usa «Exportar» para ver todos.</div>}
+      </div>
+    </div>
+  );
+}
+
 function Siniestros({ quien }) {
   const [filas, setFilas] = useState(null);
   const [f, setF] = useState({ estado: "abiertos", texto: "" });
