@@ -2613,14 +2613,15 @@ function Reparaciones({ quien }) {
         <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 940 }}>
             <thead><tr style={{ background: C.fondo, textAlign: "left" }}>
-              {["Folio", "Patente", "Componente", "Taller", "Cotizado", "Aprobado", "Cobro a", "Solicitada", "Etapa"].map((h) => <th key={h} style={{ ...celda, fontSize: 12, color: C.suave }}>{h}</th>)}
+              {["Folio", "Patente", "Km", "Componente", "Taller", "Cotizado", "Aprobado", "Cobro a", "Solicitada", "Etapa"].map((h) => <th key={h} style={{ ...celda, fontSize: 12, color: C.suave }}>{h}</th>)}
             </tr></thead>
             <tbody>
-              {vis.length === 0 && <tr><td colSpan={9} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Nada con este filtro.</td></tr>}
+              {vis.length === 0 && <tr><td colSpan={10} style={{ ...celda, color: C.tenue, textAlign: "center" }}>Nada con este filtro.</td></tr>}
               {vis.map((x) => { const e = REP_ETAPA[x.etapa] || [x.etapa, C.fondo, C.suave]; return [
                 <tr key={x.id} style={{ cursor: "pointer", background: abierta === x.id ? "#fafbfd" : "#fff" }} onClick={() => setAbierta(abierta === x.id ? null : x.id)}>
                   <td style={{ ...celda, fontWeight: 700, color: C.navy }}>{x.folio}</td>
                   <td style={{ ...celda, fontWeight: 800 }}>{x.patente}</td>
+                  <td style={{ ...celda, whiteSpace: "nowrap" }}>{x.km !== null && x.km !== undefined ? Number(x.km).toLocaleString("es-CL") : "—"}</td>
                   <td style={celda}>{x.componente}<div style={{ color: C.tenue, fontSize: 12 }}>{x.descripcion}</div></td>
                   <td style={celda}>{x.taller || "—"}</td>
                   <td style={celda}>{pesos(x.monto_cotizado)}</td>
@@ -2629,7 +2630,7 @@ function Reparaciones({ quien }) {
                   <td style={celda}>{fd(x.fecha_solicitud)}</td>
                   <td style={celda}>{chip(e[0], e[1], e[2])}</td>
                 </tr>,
-                abierta === x.id && <tr key={x.id + "d"}><td colSpan={9} style={{ padding: 0, borderBottom: `1px solid ${C.borde}` }}><FichaReparacion s={x} quien={quien} onCambio={cargar} /></td></tr>,
+                abierta === x.id && <tr key={x.id + "d"}><td colSpan={10} style={{ padding: 0, borderBottom: `1px solid ${C.borde}` }}><FichaReparacion s={x} quien={quien} onCambio={cargar} /></td></tr>,
               ]; })}
             </tbody>
           </table>
@@ -2670,14 +2671,33 @@ function NuevaReparacion({ quien, onListo }) {
     </div>
   );
 }
+// Km de la reparación (04-12-2026): históricas del historial de Adriana; nuevas del odómetro de Geotab del día; corregible
+const KM_FUENTE = { historial: "historial de Adriana", geotab: "odómetro de Geotab", manual: "ingresado a mano" };
+function KmReparacion({ s, quien, onCambio }) {
+  const [v, setV] = useState(s.km ?? "");
+  const [ed, setEd] = useState(false);
+  const guardar = async () => {
+    try { await rpc("fn_rep_km_guardar", { p_id: s.id, p_km: v === "" ? null : Number(String(v).replace(/\D/g, "")), p_por: quien }); setEd(false); onCambio(); }
+    catch (e) { alert(e.message); }
+  };
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: 13, padding: "4px 0", borderBottom: `1px solid ${C.fondo}` }}>
+      <span style={{ color: C.suave }}>Km de la reparación{s.km_fuente ? <span style={{ color: C.tenue, fontSize: 11.5 }}> · {KM_FUENTE[s.km_fuente] || s.km_fuente}</span> : null}</span>
+      {ed ? <span style={{ display: "flex", gap: 6 }}>
+          <input style={{ ...inp, width: 110 }} inputMode="numeric" value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} placeholder="Ej.: 125000" />
+          <button style={btn()} onClick={guardar}>Guardar</button></span>
+        : <b style={{ cursor: "pointer" }} title="Corregir" onClick={() => setEd(true)}>{s.km !== null && s.km !== undefined ? `${Number(s.km).toLocaleString("es-CL")} km` : "— (agregar)"} ✎</b>}
+    </div>
+  );
+}
 // Ficha de autorización en una ventana imprimible (el navegador la guarda como PDF)
 function imprimirFichaRep(s, ref, dif, med) {
   const p = (v) => (v === null || v === undefined || v === "" ? "—" : v);
   const $ = (v) => (v === null || v === undefined ? "—" : `$${Math.round(Number(v)).toLocaleString("es-CL")}`);
   const filas = [
-    ["Folio", s.folio], ["Patente · modelo", `${s.patente} · ${p(ref?.modelo)}`], ["Componente", s.componente], ["Descripción", s.descripcion], ["Origen", s.origen],
+    ["Folio", s.folio], ["Patente · modelo", `${s.patente} · ${p(ref?.modelo)}`], ["Km de la reparación", s.km !== null && s.km !== undefined ? `${Number(s.km).toLocaleString("es-CL")} km` : "—"], ["Componente", s.componente], ["Descripción", s.descripcion], ["Origen", s.origen],
     ["Taller", s.taller], ["Monto cotizado", $(s.monto_cotizado)], ["Monto aprobado", $(s.monto_aprobado)], ["Cobro a", s.cobro_a],
-    ["Reparación anterior del componente", ref?.anterior ? `${fd(ref.anterior.fecha)} · ${p(ref.anterior.taller)} · ${$(ref.anterior.costo)}` : "no hay"],
+    ["Reparación anterior del componente", ref?.anterior ? `${fd(ref.anterior.fecha)} · ${p(ref.anterior.taller)} · ${$(ref.anterior.costo)}${ref.anterior.km ? ` · ${Number(ref.anterior.km).toLocaleString("es-CL")} km` : ""}${ref.anterior.km && s.km ? ` (hace ${Math.round(s.km - ref.anterior.km).toLocaleString("es-CL")} km)` : ""}` : "no hay"],
     ["Precio de referencia (mediana)", med ? `${$(med)} (${ref?.casos || 0} casos)` : "sin casos"], ["Cotizado vs referencia", dif === null ? "—" : `${dif > 0 ? "+" : ""}${dif}%`],
     ["Vida útil del componente", ref?.vida_util ? `${Math.round(ref.vida_util.pct || 0)}% · ${ref.vida_util.veredicto}` : "—"],
     ["Garantía vigente", ref?.garantia ? `${ref.garantia.folio} hasta ${fd(ref.garantia.hasta)}` : "no"],
@@ -2718,9 +2738,10 @@ function FichaReparacion({ s, quien, onCambio }) {
       <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12 }}>
         <div style={{ fontWeight: 800, color: C.navy, marginBottom: 6 }}>Ficha de autorización</div>
         {fila("Patente · modelo", `${s.patente} · ${ref?.modelo || "—"}`)}
+        <KmReparacion s={s} quien={quien} onCambio={onCambio} />
         {fila("Componente", s.componente)}
         {fila("Origen", s.origen)}
-        {fila("Reparación anterior del componente", ref?.anterior ? `${fd(ref.anterior.fecha)} · ${ref.anterior.taller || "—"} · ${pesos(ref.anterior.costo)}` : "no hay")}
+        {fila("Reparación anterior del componente", ref?.anterior ? `${fd(ref.anterior.fecha)} · ${ref.anterior.taller || "—"} · ${pesos(ref.anterior.costo)}${ref.anterior.km ? ` · ${Number(ref.anterior.km).toLocaleString("es-CL")} km` : ""}${ref.anterior.km && s.km ? ` (hace ${Math.round(s.km - ref.anterior.km).toLocaleString("es-CL")} km)` : ""}` : "no hay")}
         {fila(`Precio de referencia (mediana, ${ref?.casos || 0} casos)`, med ? pesos(med) : "sin casos")}
         {ref?.vida_util && fila(`Veredicto por desgaste (${ref.vida_util.componente})`, <span style={{ color: String(ref.vida_util.veredicto).startsWith("revisar") ? C.rojo : ref.vida_util.veredicto === "evaluar" ? C.ambar : C.verde }}>
           {ref.vida_util.pct !== null && ref.vida_util.pct !== undefined ? `${Math.round(ref.vida_util.pct)}% de vida útil · ` : ""}{ref.vida_util.veredicto}</span>)}
