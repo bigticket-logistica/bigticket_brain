@@ -3,7 +3,7 @@
 // DispatchTrack). NS supervisor (ácido) = entregados ÷ cargados · NS transportista = (entregados + justificadas) ÷ cargados.
 // Las justificadas de devoluciones son automáticas (las del Maestro). Supervisor = el de su CECO (fuente única).
 // Gestión Cliente (04-12-2026): casos con plazo por supervisor (vw_gc_casos_cl, fn_gc_resumen, fn_gc_resumen_zonas); las
-// reglas se editan en Mantenedor › Indicadores › Gestión Cliente. Transportista: en construcción.
+// reglas se editan en Mantenedor › Indicadores › Gestión Cliente. Transportista (04-12-2026): fn_tr_indicadores por patente; empresa = suma de sus patentes.
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 const CL_URL = "https://hmowsazntdjtsvdfgutn.supabase.co";
@@ -35,11 +35,7 @@ export default function IndicadoresCL({ usuario } = {}) {
       <div style={{ display: "flex", gap: 6, margin: "8px 0 14px", flexWrap: "wrap" }}>
         {[["ns", "NS Operaciones"], ["gc", "Gestión Cliente"], ["tr", "Transportista"]].map(([k, t]) => <button key={k} style={btn(vista !== k)} onClick={() => setVista(k)}>{t}</button>)}
       </div>
-      {vista === "ns" ? <NsOperaciones /> : vista === "gc" ? <GestionCliente usuario={usuario} /> : (
-        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 30, textAlign: "center", color: C.suave }}>
-          <div style={{ fontWeight: 800, color: C.navy, fontSize: 15, marginBottom: 6 }}>Transportista</div>
-          En construcción: falta definir qué mide y cómo se ve en el portal del transportista.
-        </div>)}
+      {vista === "ns" ? <NsOperaciones /> : vista === "gc" ? <GestionCliente usuario={usuario} /> : <Transportista />}
     </div>
   );
 }
@@ -384,6 +380,123 @@ function SolicitudesGC({ sols, casos, motivos, puede, usuario, onListo }) {
         </table>
         {noCumple.length > 300 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 300 de {noCumple.length}.</div>}
       </div>
+    </div>
+  );
+}
+
+// ═══ Transportista (Control y Gestión) ═══
+// Indicadores separados, cada uno con su meta (tr_meta_*). Geotab, auditorías y % visitado solo vehículos propios BT;
+// mermas, cobros, PNRs y certificación por empresa. Mermas = cobros del mes ÷ valor vendido (pago de sus viajes).
+function Transportista() {
+  const [mes, setMes] = useState(sumarDias(hoyCL(), -1).slice(0, 7));
+  const [filas, setFilas] = useState(null), [err, setErr] = useState(""), [meta, setMeta] = useState({}), [zonas, setZonas] = useState({});
+  const [fz, setFz] = useState(""), [fs, setFs] = useState(""), [fo, setFo] = useState(""), [busca, setBusca] = useState(""), [orden, setOrden] = useState("ns");
+  useEffect(() => {
+    rpc("fn_tr_cfg").then((m) => setMeta(m || {})).catch(() => {});
+    leerTodo("ns_zona_ceco_cl?select=ceco,zona").then((l) => setZonas(Object.fromEntries(l.map((x) => [String(x.ceco).toUpperCase().replace(/[_ ]/g, ""), x.zona])))).catch(() => {});
+  }, []);
+  useEffect(() => {
+    setFilas(null); setErr("");
+    rpc("fn_tr_indicadores", { p_mes: `${mes}-01` }).then((l) => setFilas(l || []))
+      .catch((e) => { setFilas([]); setErr(e.message.includes("does not exist") ? "Falta el SQL 203 de Transportista." : e.message.includes("timeout") || e.message.includes("57014") ? "La consulta tardó demasiado. Inténtalo de nuevo en un momento." : e.message); });
+  }, [mes]);
+  const mNum = (k, d) => (meta[k] === "" || meta[k] === undefined || meta[k] === null ? d : Number(meta[k]));
+  const mNs = mNum("tr_meta_ns", 100), mGeo = mNum("tr_meta_geotab", 90), mAud = mNum("tr_meta_aud", 100), mCert = mNum("tr_meta_cert", 100), mMer = mNum("tr_meta_merma", null);
+  const zonaDe = (c) => zonas[String(c || "").toUpperCase().replace(/[_ ]/g, "")] || "SIN ZONA";
+  const base = (filas || []).map((f) => ({ ...f, zona: zonaDe(f.ceco) }));
+  const sups = [...new Set(base.map((f) => f.supervisor || "(sin supervisor)"))].sort();
+  const vis = base.filter((f) => (!fz || f.zona === fz) && (!fs || (f.supervisor || "(sin supervisor)") === fs) && (!fo || f.operacion === fo)
+    && (!busca || `${f.empresa} ${f.patente} ${f.conductor}`.toLowerCase().includes(busca.toLowerCase())));
+  // Por empresa: mermas = cobros ÷ vendido
+  const emp = useMemo(() => {
+    const m = {};
+    for (const f of vis) {
+      const e = (m[f.empresa || "(sin empresa)"] ||= { empresa: f.empresa || "(sin empresa)", vendido: 0, cobros: 0, cobrosN: 0, pnr: 0, cert: f.cert_pct, patentes: 0 });
+      e.vendido += n(f.vendido); e.cobros += n(f.cobros_monto); e.cobrosN += n(f.cobros_n); e.pnr += n(f.pnr_n); e.patentes++;
+    }
+    return m;
+  }, [vis]);
+  const merma = (e) => (e && e.vendido > 0 ? (100 * e.cobros) / e.vendido : null);
+  const cargados = vis.reduce((a, f) => a + n(f.cargados), 0), okNs = vis.reduce((a, f) => a + n(f.entregados) + n(f.justificadas), 0);
+  const multas = vis.filter((f) => f.es_bt && f.geotab !== null && f.geotab !== undefined && Number(f.geotab) < mGeo);
+  const audPend = vis.filter((f) => f.es_bt && n(f.aud_programadas) > n(f.aud_realizadas));
+  const empresas = Object.values(emp).filter((e) => e.empresa !== "(sin empresa)");
+  const certOk = empresas.filter((e) => e.cert !== null && e.cert !== undefined && Number(e.cert) >= mCert).length;
+  const sinCert = empresas.filter((e) => e.cert === null || e.cert === undefined || Number(e.cert) < mCert);
+  const alertas = [
+    ...multas.map((f) => ({ empresa: f.empresa, patente: f.patente, supervisor: f.supervisor, zona: f.zona, alerta: `Geotab ${String(f.geotab).replace(".", ",")} (bajo ${mGeo})`, estado: "Multa Anexo III", rojo: true })),
+    ...audPend.map((f) => ({ empresa: f.empresa, patente: f.patente, supervisor: f.supervisor, zona: f.zona, alerta: `Auditorías ${f.aud_realizadas || 0}/${f.aud_programadas}`, estado: "Pendiente" })),
+    ...sinCert.map((e) => ({ empresa: e.empresa, patente: "—", supervisor: "", zona: "", alerta: e.cert === null || e.cert === undefined ? "Sin certificación en el Brain" : `Certificación ${pct(e.cert)}`, estado: "Incompleta" })),
+  ];
+  const ordenar = { ns: (a, b) => n(a.ns) - n(b.ns), geotab: (a, b) => (a.geotab == null) - (b.geotab == null) || n(a.geotab) - n(b.geotab), merma: (a, b) => n(merma(emp[b.empresa])) - n(merma(emp[a.empresa])), empresa: (a, b) => String(a.empresa).localeCompare(String(b.empresa)) };
+  const lista = vis.slice().sort(ordenar[orden] || ordenar.ns);
+  const col = (v, m, menor) => (v === null || v === undefined || m === null ? C.suave : (menor ? v <= m : v >= m) ? C.verde : C.rojo);
+  const exportar = () => {
+    const filasCsv = [["Empresa", "Patente", "Conductor", "Operación", "CECO", "Supervisor", "Zona", "Vehículo BT", "Viajes", "Cargados", "Entregados", "Justificadas", "NS entrega %", "Geotab", "Días Geotab", "Auditorías realizadas", "Auditorías programadas", "Valor vendido", "Cobros (N)", "Cobros ($)", "PNRs", "Merma empresa %", "Certificación empresa %"],
+      ...lista.map((f) => [f.empresa, f.patente, f.conductor, f.operacion, f.ceco, f.supervisor, f.zona, f.es_bt ? "Sí" : "No", f.viajes, f.cargados, f.entregados, f.justificadas, f.ns, f.geotab ?? "", f.geotab_dias ?? "", f.aud_realizadas ?? "", f.aud_programadas ?? "", f.vendido ?? "", f.cobros_n, f.cobros_monto, f.pnr_n, merma(emp[f.empresa]) ?? "", f.cert_pct ?? ""])];
+    const csv = "﻿" + filasCsv.map((r) => r.map((x) => `"${String(x ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = `transportistas_${mes}.csv`; a.click();
+  };
+  const tarjeta = { background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 12 };
+  const th = (h, k) => <th key={h} onClick={k ? () => setOrden(k) : undefined} style={{ ...celda, color: orden === k ? C.navy : C.suave, cursor: k ? "pointer" : "default" }}>{h}{k ? " ↕" : ""}</th>;
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        <input type="month" style={inp} value={mes} max={hoyCL().slice(0, 7)} onChange={(e) => e.target.value && setMes(e.target.value)} />
+        <select style={inp} value={fz} onChange={(e) => setFz(e.target.value)}><option value="">Todas las zonas</option><option value="NORTE">Norte</option><option value="SUR">Sur</option><option value="SIN ZONA">Sin zona</option></select>
+        <select style={inp} value={fs} onChange={(e) => setFs(e.target.value)}><option value="">Todos los supervisores</option>{sups.map((x) => <option key={x}>{x}</option>)}</select>
+        <select style={inp} value={fo} onChange={(e) => setFo(e.target.value)}><option value="">MELI y CANON</option><option value="MELI">MELI</option><option value="CANON">CANON</option></select>
+        <input style={{ ...inp, minWidth: 200 }} placeholder="Buscar empresa, patente o conductor" value={busca} onChange={(e) => setBusca(e.target.value)} />
+      </div>
+      <div style={{ fontSize: 12, color: C.tenue, marginBottom: 10 }}>Fuentes: Maestro de Operaciones (NS), Geotab (Safety Scorecard), auditorías de Cuidado de Activo, Tarifario y pagos (valor vendido), Conciliaciones (cobros), Posventa (PNR) y Certificaciones. Geotab, auditorías y % visitado aplican solo a vehículos propios BigTicket.</div>
+      {err && <div style={{ color: C.rojo, fontWeight: 700, marginBottom: 10 }}>{err}</div>}
+      {filas === null ? <div style={{ color: C.tenue }}>Calculando… (el mes completo puede tardar unos segundos)</div> : <>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 14 }}>
+          <div style={{ ...tarjeta, background: C.navy, color: "#fff" }}><div style={{ fontSize: 11, fontWeight: 700, opacity: 0.8 }}>NS DE ENTREGA DE LA FLOTA</div>
+            <div style={{ fontSize: 28, fontWeight: 800 }}>{pct(cargados ? (100 * okNs) / cargados : null)}</div><div style={{ fontSize: 11.5, opacity: 0.8 }}>(entregados + justificadas) ÷ cargados · meta {mNs} %</div></div>
+          <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>TRANSPORTISTAS</div><div style={{ fontSize: 24, fontWeight: 800, color: C.navy }}>{fmt(empresas.length)}</div><div style={{ fontSize: 11.5, color: C.tenue }}>{fmt(vis.length)} patentes · {fmt(vis.filter((f) => f.es_bt).length)} vehículos BT</div></div>
+          <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>MULTAS GEOTAB</div><div style={{ fontSize: 24, fontWeight: 800, color: multas.length ? C.rojo : C.verde }}>{multas.length}</div><div style={{ fontSize: 11.5, color: C.tenue }}>nota bajo {mGeo} · Anexo III</div></div>
+          <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>AUDITORÍAS PENDIENTES</div><div style={{ fontSize: 24, fontWeight: 800, color: audPend.length ? C.ambar : C.verde }}>{audPend.length}</div><div style={{ fontSize: 11.5, color: C.tenue }}>vehículos BT con auditorías sin hacer</div></div>
+          <div style={tarjeta}><div style={{ fontSize: 11, color: C.suave, fontWeight: 700 }}>CERTIFICACIÓN</div><div style={{ fontSize: 24, fontWeight: 800, color: C.navy }}>{certOk}/{empresas.length}</div><div style={{ fontSize: 11.5, color: C.tenue }}>empresas al {mCert} %</div></div>
+        </div>
+        <div style={{ fontWeight: 800, color: C.navy, margin: "4px 0 6px" }}>Alertas del mes <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· {alertas.length}</span></div>
+        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto", marginBottom: 14, maxHeight: 320, overflowY: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
+            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>{["Empresa", "Patente", "Supervisor", "Zona", "Alerta", "Estado"].map((h) => th(h))}</tr></thead>
+            <tbody>{alertas.length === 0 && <tr><td colSpan={6} style={{ ...celda, color: C.tenue }}>Sin alertas.</td></tr>}
+              {alertas.slice(0, 300).map((a, i) => (
+                <tr key={i}><td style={{ ...celda, fontWeight: 700 }}>{a.empresa}</td><td style={celda}>{a.patente}</td><td style={celda}>{a.supervisor || "—"}</td><td style={celda}>{a.zona || "—"}</td>
+                  <td style={{ ...celda, color: a.rojo ? C.rojo : C.ambar, fontWeight: 700 }}>{a.alerta}</td>
+                  <td style={celda}><span style={{ background: a.rojo ? C.rojoT : C.ambarT, color: a.rojo ? C.rojo : C.ambar, borderRadius: 20, padding: "2px 9px", fontWeight: 700, fontSize: 11.5 }}>{a.estado}</span></td></tr>))}</tbody>
+          </table>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "4px 0 6px", flexWrap: "wrap" }}>
+          <div style={{ fontWeight: 800, color: C.navy }}>Flota <span style={{ fontWeight: 400, fontSize: 12, color: C.tenue }}>· {lista.length} patentes · pincha un título para ordenar</span></div>
+          <span style={{ flex: 1 }} /><button style={btn(true)} onClick={exportar}>Exportar (CSV)</button>
+        </div>
+        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1200 }}>
+            <thead><tr style={{ background: C.fondo, textAlign: "left" }}>
+              {th("Empresa (Certronic)", "empresa")}{th("Patente")}{th("Op.")}{th("Supervisor")}{th("NS entrega", "ns")}{th("Geotab", "geotab")}{th("Auditorías")}{th("% visitado")}{th("Mermas", "merma")}{th("Cobros")}{th("PNRs")}{th("Cert.")}
+            </tr></thead>
+            <tbody>{lista.slice(0, 600).map((f) => { const e = emp[f.empresa]; const mm = merma(e); return (
+              <tr key={f.operacion + f.ceco + f.patente}>
+                <td style={{ ...celda, fontWeight: 700 }}>{f.empresa || <span style={{ color: C.rojo }}>(sin empresa)</span>}{f.es_bt && <span style={{ marginLeft: 6, background: "#e0e7ff", color: C.navy, borderRadius: 4, padding: "1px 5px", fontSize: 10, fontWeight: 800 }}>VEHÍCULO BT</span>}</td>
+                <td style={{ ...celda, fontWeight: 700 }}>{f.patente}</td><td style={celda}>{f.operacion}</td><td style={celda}>{f.supervisor || "—"}</td>
+                <td style={{ ...celda, fontWeight: 800, color: col(f.ns, mNs) }}>{pct(f.ns)}</td>
+                <td style={{ ...celda, fontWeight: 800, color: col(f.geotab, mGeo) }}>{f.geotab == null ? "—" : String(f.geotab).replace(".", ",")}{f.geotab != null && Number(f.geotab) < mGeo && <span style={{ marginLeft: 6, background: C.rojoT, color: C.rojo, borderRadius: 4, padding: "1px 5px", fontSize: 10, fontWeight: 800 }}>MULTA ANEXO III</span>}</td>
+                <td style={{ ...celda, color: f.aud_programadas ? col(100 * n(f.aud_realizadas) / n(f.aud_programadas), mAud) : C.suave }}>{f.es_bt ? (f.aud_programadas ? `${f.aud_realizadas || 0}/${f.aud_programadas}` : "sin programar") : "—"}</td>
+                <td style={{ ...celda, color: C.tenue }}>—</td>
+                <td style={{ ...celda, color: col(mm, mMer, true) }}>{pct(mm)}</td>
+                <td style={celda}>{e ? `${e.cobrosN}${e.cobros ? " · $" + fmt(Math.round(e.cobros)) : ""}` : "—"}</td>
+                <td style={celda}>{e ? e.pnr : "—"}</td>
+                <td style={{ ...celda, fontWeight: 700, color: col(f.cert_pct, mCert) }}>{pct(f.cert_pct)}</td>
+              </tr>); })}</tbody>
+          </table>
+          {lista.length > 600 && <div style={{ padding: 8, fontSize: 12, color: C.tenue }}>Se muestran 600 de {lista.length}: usa «Exportar» para ver todas.</div>}
+        </div>
+        <div style={{ fontSize: 12, color: C.tenue, marginTop: 8 }}>Geotab bajo {mGeo} se marca con MULTA ANEXO III. Mermas = valor de los cobros del mes de la empresa ÷ valor vendido (pago de sus viajes, desde el Tarifario). Cobros, PNRs, mermas y certificación son de la empresa (se repiten en cada patente). % visitado: por confirmar.</div>
+      </>}
     </div>
   );
 }
