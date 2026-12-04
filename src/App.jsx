@@ -8934,7 +8934,7 @@ export default function App() {
         {tabActivo === "gps_seguros_cl" && <ModuloGpsSegurosCL />}
         {tabActivo === "pnr_cl" && <ModuloPnrCL usuario={usuario} />}
         {tabActivo === "aceptacion_cl" && <ModuloAceptacionCL />}
-        {tabActivo === "indicadores_cl" && <IndicadoresCL />}
+        {tabActivo === "indicadores_cl" && <IndicadoresCL usuario={usuario} />}
         {tabActivo === "mantenedor_cl" && (
           <div className="pg">
             <div className="sec-title">Mantenedor</div>
