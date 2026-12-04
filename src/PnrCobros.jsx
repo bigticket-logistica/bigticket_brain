@@ -1002,7 +1002,7 @@ function ModuloNoShow({ usuario }) {
                   return (
                     <tr key={clave(f)} style={{ background: e === "eliminado" ? "#f8fafc" : e === "en_prefactura" ? "#f0fdf4" : "#fff", opacity: e === "eliminado" ? .7 : 1 }}>
                       <td style={{ ...td, color: "#64748b" }}>{f.sc}</td>
-                      <td style={{ ...td, fontWeight: 700, color: "#002E5D", whiteSpace: "nowrap" }}>{f.placa}</td>
+                      <td style={{ ...td, fontWeight: 700, color: "#002E5D", whiteSpace: "nowrap" }}>{f.placa}{f.travel_id && <div style={{ fontWeight: 400, color: "#64748b", fontSize: 10.5 }}>ID Rostering <span style={{ fontFamily: "monospace", userSelect: "all" }}>{f.travel_id}</span></div>}</td>
                       <td style={{ ...td, color: f.empresa ? "#334155" : "#b45309", fontWeight: f.empresa ? 400 : 700 }}>
                         {f.empresa || "⚠️ sin empresa"}
                       </td>
@@ -1472,7 +1472,7 @@ function ModuloCancelaciones({ usuario }) {
                   return (
                     <tr key={clave(f)} style={{ background: e === "eliminado" ? "#f8fafc" : e === "en_prefactura" ? "#f0fdf4" : "#fff", opacity: e === "eliminado" ? .7 : 1 }}>
                       <td style={{ ...td, color: "#64748b" }}>{f.sc}</td>
-                      <td style={{ ...td, fontWeight: 700, color: "#002E5D", whiteSpace: "nowrap" }}>{f.placa}</td>
+                      <td style={{ ...td, fontWeight: 700, color: "#002E5D", whiteSpace: "nowrap" }}>{f.placa}{f.travel_id && <div style={{ fontWeight: 400, color: "#64748b", fontSize: 10.5 }}>ID Rostering <span style={{ fontFamily: "monospace", userSelect: "all" }}>{f.travel_id}</span></div>}</td>
                       <td style={{ ...td, color: f.empresa ? "#334155" : "#b45309", fontWeight: f.empresa ? 400 : 700 }}>
                         {f.empresa || "⚠️ sin empresa"}
                       </td>

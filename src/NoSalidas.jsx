@@ -110,7 +110,7 @@ function NoSalidasSC({ filas = [], fechaRuta, noAplica = false, abiertoInicial =
         <div style={{ marginTop: 8, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
             <thead><tr style={{ background: "#f8fafc", color: "#64748b", textAlign: "left" }}>
-              {["Placa / chofer", "Caso", "Qué pasó", "Tipo", "Vehículo", "Empresa", "Motivo / comentario", "Pruebas", "Biggy", "Correo", "Respondió"].map((h) => (
+              {["Placa / chofer / ID Rostering", "Caso", "Qué pasó", "Tipo", "Vehículo", "Empresa", "Motivo / comentario", "Pruebas", "Biggy", "Correo", "Respondió"].map((h) => (
                 <th key={h} style={{ padding: "6px 8px", fontWeight: 600, whiteSpace: "nowrap" }}>{h}</th>
               ))}
             </tr></thead>
@@ -120,6 +120,7 @@ function NoSalidasSC({ filas = [], fechaRuta, noAplica = false, abiertoInicial =
                   <td style={{ padding: "6px 8px" }}>
                     <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{f.placa || "Sin placa"}</span>
                     <div style={{ color: "#6b7280" }}>{f.chofer || "Sin chofer"}{f.eta ? ` · ${String(f.eta).slice(0, 5)}` : ""}</div>
+                    {f.travel_id && <div style={{ color: "#6b7280", fontSize: 10.5, whiteSpace: "nowrap" }}>ID Rostering <b style={{ fontFamily: "monospace", color: "#374151", userSelect: "all" }}>{f.travel_id}</b></div>}
                   </td>
                   <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>{NOSAL_CASO[f.caso] || f.caso}<div style={{ color: "#9ca3af", fontSize: 10 }}>{f.estado}</div></td>
                   <td style={{ padding: "6px 8px" }}>

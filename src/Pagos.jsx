@@ -1900,7 +1900,7 @@ function PanelControlSupervisores() {
         "AYUDANTES INFORMADOS", "AYUDANTES APROBADOS", "AMBULANCIAS",
         "FECHA NO SALIDAS", "NO SALIDAS A RUTA", "NO SHOW", "CANCELACIONES", "SI SALIO A RUTA", "OTROS", "SIN RESPONDER", "PNR",
         "RUTAS RECHAZADAS SDD", "RUTAS RECHAZADAS SPOT", "OBSERVACIONES"]];
-      const nosal = [["SERVICIO", "FECHA RUTA", "FECHA BITACORA", "CECOS", "SUPERVISOR", "PATENTE", "CHOFER", "HORA PACTADA",
+      const nosal = [["SERVICIO", "FECHA RUTA", "FECHA BITACORA", "CECOS", "SUPERVISOR", "PATENTE", "ID ROSTERING (TRAVEL ID)", "CHOFER", "HORA PACTADA",
         "CASO", "ESTADO TORRE", "QUE PASO", "MOTIVO", "COMENTARIO", "ID RUTA DECLARADA", "TIPO RUTA", "TIPO VEHICULO", "VEHICULO MELI",
         "EMPRESA", "EMPRESA EN LISTADO", "PRUEBAS", "RESPONDIDO POR", "RESPONDIDO EL",
         "BIGGY", "BIGGY RESUMEN", "JUSTIFICACION SUPERVISOR", "CODIGO TIMEMARK", "CORREO", "CORREO A", "CORREO ENVIADO EL"]];
@@ -1932,7 +1932,7 @@ function PanelControlSupervisores() {
           rechSdd[sc] || 0, rechSpot[sc] || 0, obs.join(" · ")]);
 
         for (const x of ns) {
-          nosal.push(["UM", fechaAyer, fecha, cecos(sc), porSc[sc].join(" / "), x.placa || "", x.chofer || "",
+          nosal.push(["UM", fechaAyer, fecha, cecos(sc), porSc[sc].join(" / "), x.placa || "", x.travel_id ? String(x.travel_id) : "", x.chofer || "",
             x.eta ? String(x.eta).slice(0, 5) : "", NOSAL_CASO[x.caso] || x.caso, x.estado || "",
             x.motivo ? (NOSAL_MOTIVO[x.motivo] || x.motivo) : "SIN RESPONDER", etiquetaNosal(x.etiqueta), x.comentario || "", x.ruta_declarada || "",
             x.tipo_ruta || "", x.vehiculo || "", x.vehiculo_meli || "",
