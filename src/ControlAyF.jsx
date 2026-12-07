@@ -8,7 +8,7 @@ import {
 } from "./ayfControl";
 import {
   porcentaje, claseDeSemaforo, textoEstadoMaqueta, diaCorto, lineaQuedoEn,
-  nombreMes, armarMatriz, textoCelda,
+  nombreMes, armarMatriz, textoCelda, textoMotivo, diasDelMes,
 } from "./controlAyfVista";
 
 const NAVY = "#002E5D";
@@ -34,6 +34,17 @@ const CSS = `
 .cay-kpis{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .cay-kpi{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:10px 14px}
 .cay-info{margin:2px 0 0;font-size:13px;color:#666}
+.cay-mhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0 12px}
+.cay-mhead h1{margin:0;font-size:28px;font-weight:700;color:${NAVY};font-family:'Poppins',sans-serif}
+.cay-areas{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.cay-areas button{border:1px solid ${NAVY};background:#fff;color:${NAVY};border-radius:999px;padding:6px 14px;font-weight:600;cursor:pointer}
+.cay-areas button[aria-pressed="true"]{background:${NAVY};color:#fff}
+.cay-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.cay-kpi .v{font-size:32px;font-weight:700;line-height:1}
+.cay h2.cay-h2{font-size:18px;margin:22px 0 8px}
+.cay-exc{list-style:none;margin:0;padding:0}
+.cay-exc li{padding:10px 0;border-bottom:1px solid #e3e6ea;font-size:14px}
+.cay-por{font-size:11px;color:#666;white-space:nowrap}
 `;
 
 const mesActual = () => {
@@ -53,10 +64,10 @@ function ausenciaDe(aus, personaId, fecha) {
   return lista(aus).find((a) => a.persona_id === personaId && f10(a.desde) <= fecha && fecha <= f10(a.hasta || a.desde));
 }
 
-function Matriz({ filas, aus }) {
+function Matriz({ personas, dias, celdas, aus }) {
   const hoy = hoyISO();
-  const { personas, dias, celdas } = armarMatriz(filas);
   if (!personas.length) return <p className="cay-vacio">Aún no hay registros en este mes.</p>;
+  if (!dias.length) return <p className="cay-vacio">Aún no hay días hábiles transcurridos en este mes.</p>;
   return (
     <div className="cay-scroll">
       <table>
@@ -70,7 +81,7 @@ function Matriz({ filas, aus }) {
               {personas.map((p) => {
                 const fila = celdas.get(p.id + "_" + d);
                 const a = !fila && ausenciaDe(aus, p.id, d);
-                if (a) return <td key={p.id}><span className="cay-pill sin">Ausente{a.motivo ? " · " + a.motivo : ""}</span></td>;
+                if (a) return <td key={p.id}><span className="cay-pill sin">{textoMotivo(a.motivo)}</span></td>;
                 const c = textoCelda(fila, d, hoy);
                 return (
                   <td key={p.id}>
@@ -89,7 +100,7 @@ function Matriz({ filas, aus }) {
 
 function TablaVolumen({ filas }) {
   const f = lista(filas);
-  if (!f.length) return <p className="cay-vacio">Sin cantidades registradas.</p>;
+  if (!f.length) return <p className="cay-vacio">Aún no hay cantidades registradas este mes.</p>;
   return (
     <div className="cay-scroll">
       <table>
@@ -103,6 +114,7 @@ function TablaVolumen({ filas }) {
 }
 
 function Seccion({ titulo, sub, children }) {
+  // Tarjeta con título (pendientes, ingreso).
   return (
     <div className="cay-card">
       <div className="sec-title">{titulo}</div>
@@ -144,6 +156,7 @@ export default function ControlAyF({ usuario }) {
   const [datos, setDatos] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
+  const [areaSel, setAreaSel] = useState(null);
 
   useEffect(() => { sesionControl().then((s) => setSesion(s ? true : false)).catch(() => setSesion(false)); }, []);
 
@@ -183,33 +196,52 @@ export default function ControlAyF({ usuario }) {
           {error && <div className="cay-err">{error}</div>}
           {datos && !error && (
             <>
-              <h3>{nombreMes(mes)}</h3>
-              <div className="cay-kpis">
-                {armarMatriz(datos.mesD).personas.map((p) => {
-                  const i = lista(datos.ind).find((x) => x.persona_id === p.id) || {};
-                  const sin = i.dias_sin_envio;
-                  return (
-                    <div key={p.id} className="cay-kpi">
-                      <span className={"cay-pill " + claseDeSemaforo(i.semaforo, i.indice)}>{porcentaje(i.indice)}</span>
-                      <div className="cay-info">{p.nombre}{sin ? " · " + sin + " día(s) sin envío" : ""}</div>
+              {(() => {
+                const { personas: todas, dias: diasDatos, celdas } = armarMatriz(datos.mesD);
+                const areas = [...new Set(todas.map((p) => p.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+                const area = areas.includes(areaSel) ? areaSel : areas[0] || null;
+                const personas = area ? todas.filter((p) => p.area === area) : todas;
+                const ids = new Set(personas.map((p) => p.id));
+                const dias = diasDelMes(mes, hoyISO(), diasDatos);
+                const vol = lista(datos.vol).filter((r) => ids.has(r.persona_id));
+                const exc = lista(datos.exc).filter((r) => ids.has(r.persona_id));
+                return (
+                  <>
+                    <div className="cay-mhead"><h1>{nombreMes(mes)}</h1></div>
+                    {areas.length > 1 && (
+                      <div className="cay-areas" role="group" aria-label="Área">
+                        {areas.map((a) => <button key={a} type="button" aria-pressed={String(a === area)} onClick={() => setAreaSel(a)}>{a}</button>)}
+                      </div>
+                    )}
+                    <div className="cay-kpis">
+                      {personas.map((p) => {
+                        const i = lista(datos.ind).find((x) => x.persona_id === p.id) || {};
+                        const sin = i.dias_sin_envio;
+                        return (
+                          <div key={p.id} className="cay-kpi">
+                            <div className="v"><span className={"cay-pill " + claseDeSemaforo(i.semaforo, i.indice)}>{porcentaje(i.indice)}</span></div>
+                            <div className="cay-info">{p.nombre}{sin ? " · " + sin + " día(s) sin envío" : ""}</div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-              <Seccion titulo="Registros del mes por persona y día">
-                <Matriz filas={datos.mesD} aus={datos.aus} />
-              </Seccion>
-              <Seccion titulo="Volumen del mes"><TablaVolumen filas={datos.vol} /></Seccion>
-              <Seccion titulo="Excepciones y observaciones">
-                {!lista(datos.exc).length ? <p className="cay-vacio">Sin excepciones ni observaciones registradas.</p> : (
-                  lista(datos.exc).map((e, i) => (
-                    <div key={i} style={{ marginBottom: 10 }}>
-                      <strong>{e.actividad}</strong> — {textoEstadoMaqueta(e.estado)}
-                      <p className="cay-info">{diaCorto(e.fecha)} · {e.persona}{e.nota ? " · " + e.nota : ""}</p>
-                    </div>
-                  ))
-                )}
-              </Seccion>
+                    <Matriz personas={personas} dias={dias} celdas={celdas} aus={datos.aus} />
+                    <h2 className="cay-h2">Volumen del mes</h2>
+                    <TablaVolumen filas={vol} />
+                    <h2 className="cay-h2">Excepciones y observaciones</h2>
+                    {!exc.length ? <p className="cay-vacio">Sin excepciones ni observaciones registradas.</p> : (
+                      <ul className="cay-exc">
+                        {exc.map((e, i) => (
+                          <li key={i}>
+                            <div><strong>{e.actividad}</strong> — {textoEstadoMaqueta(e.estado)}</div>
+                            <div className="cay-info">{f10(e.fecha)} · {e.persona}{e.nota ? " · " + e.nota : ""}</div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                );
+              })()}
               <Seccion titulo="Pendientes de días anteriores">
                 {!datos.pend.length ? <p className="cay-vacio">Sin actividades pendientes de días anteriores.</p> : (
                   datos.pend.map((x, i) => (

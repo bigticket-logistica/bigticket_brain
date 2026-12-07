@@ -66,7 +66,7 @@ export function armarMatriz(filas) {
   const celdas = new Map();
   for (const r of lista) {
     if (r.persona_id === undefined || r.persona_id === null) continue;
-    if (!pers.has(r.persona_id)) pers.set(r.persona_id, { id: r.persona_id, nombre: r.nombre || "", cargo: r.cargo || "" });
+    if (!pers.has(r.persona_id)) pers.set(r.persona_id, { id: r.persona_id, nombre: r.nombre || "", cargo: r.cargo || "", area: r.area || "" });
     const f = nfecha(r.fecha);
     if (f) { dias.add(f); celdas.set(r.persona_id + "_" + f, r); }
   }
@@ -94,6 +94,29 @@ export function claseDeSemaforo(semaforo, indice) {
     return /verde/i.test(semaforo) ? "ok" : /amarill|ambar|ámbar/i.test(semaforo) ? "med" : /roj/i.test(semaforo) ? "bajo" : "sin";
   }
   return claseSemaforo(indice);
+}
+
+// Motivo de ausencia con el texto de la maqueta.
+const MOTIVOS = { vacaciones: "Vacaciones", licencia: "Licencia médica", permiso: "Permiso", otro: "Otro" };
+export function textoMotivo(m) {
+  if (!m) return "Ausente";
+  return MOTIVOS[String(m).toLowerCase()] || String(m);
+}
+
+// Días del mes (AAAA-MM) de lunes a viernes hasta hoy (AAAA-MM-DD), del más reciente al más antiguo,
+// más cualquier día que traiga la base. Los feriados no se conocen aquí: salen como días con datos o "sin envío".
+export function diasDelMes(mes, hoy, diasConDatos) {
+  const [a, m] = String(mes || "").split("-").map(Number);
+  const set = new Set((diasConDatos || []).filter((d) => d <= hoy));
+  if (a && m) {
+    const ult = new Date(a, m, 0).getDate();
+    for (let d = 1; d <= ult; d++) {
+      const dt = new Date(a, m - 1, d);
+      const iso = a + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+      if (dt.getDay() !== 0 && dt.getDay() !== 6 && iso <= hoy) set.add(iso);
+    }
+  }
+  return [...set].sort().reverse();
 }
 
 // Línea «Quedó en…» igual que la maqueta.
