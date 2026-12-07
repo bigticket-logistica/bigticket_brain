@@ -40,6 +40,11 @@ const etiqueta = (k) => String(k).replace(/_/g, " ").replace(/^./, (c) => c.toUp
 
 function celda(k, v) {
   if (v === null || v === undefined || v === "") return "—";
+  // Semáforo textual que entrega la base (verde / amarillo / rojo): se pinta tal cual.
+  if (/semaforo/i.test(k) && typeof v === "string") {
+    const c = /verde|ok/i.test(v) ? "ok" : /amarill|ambar|ámbar/i.test(v) ? "med" : /roj|bajo/i.test(v) ? "bajo" : "sin";
+    return <span className={"cay-pill " + c}>{v}</span>;
+  }
   if (/indice|semaforo/i.test(k) && typeof v === "number") {
     return <span className={"cay-pill " + claseSemaforo(v)}>{porcentaje(v)}</span>;
   }

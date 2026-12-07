@@ -42,13 +42,22 @@ export async function entrarControl(correo, clave) {
   return true;
 }
 
-// HIPÓTESIS: los nombres de parámetros (p_mes con formato AAAA-MM, p_persona) siguen la convención
-// de las funciones de la Bitácora; confirmar contra las firmas en la base.
+// Los resumen_* reciben { p_anio, p_mes } (números), como en el cliente de la Bitácora.
+// "mes" llega como "AAAA-MM".
+const partes = (mes) => {
+  const [a, m] = String(mes).split("-").map(Number);
+  return { p_anio: a, p_mes: m };
+};
 export const quienSoy = () => rpc("quien_soy");
-export const resumenMes = (mes) => rpc("resumen_mes", { p_mes: mes });
-export const resumenIndicadores = (mes) => rpc("resumen_indicadores", { p_mes: mes });
-export const resumenVolumen = (mes) => rpc("resumen_volumen", { p_mes: mes });
-export const resumenExcepciones = (mes) => rpc("resumen_excepciones", { p_mes: mes });
+export const resumenMes = (mes) => rpc("resumen_mes", partes(mes));
+export const resumenIndicadores = (mes) => rpc("resumen_indicadores", partes(mes));
+export const resumenVolumen = (mes) => rpc("resumen_volumen", partes(mes));
+export const resumenExcepciones = (mes) => rpc("resumen_excepciones", partes(mes));
 export const listarPersonas = () => rpc("listar_personas");
-export const listarAusencias = (mes) => rpc("listar_ausencias", { p_mes: mes });
+// HIPÓTESIS: listar_ausencias se llama igual que los resumen_*; si la base no lo acepta,
+// se reintenta sin parámetros y se filtra por mes en pantalla.
+export const listarAusencias = async (mes) => {
+  try { return await rpc("listar_ausencias", partes(mes)); }
+  catch (e) { return await rpc("listar_ausencias"); }
+};
 export const pendientesActividades = (persona) => rpc("pendientes_actividades", { p_persona: persona });

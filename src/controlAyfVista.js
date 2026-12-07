@@ -8,11 +8,11 @@ export function porcentaje(x) {
   return Math.round(Number(x) * 100) + "%";
 }
 
-// Clase de semáforo según el índice (verde ≥ 90 %, ámbar ≥ 70 %, rojo menos; gris sin dato).
+// Clase de semáforo según el índice (verde ≥ 90 %, ámbar ≥ 75 %, rojo menos; gris sin dato), igual que la base.
 export function claseSemaforo(x) {
   if (x === null || x === undefined || x === "" || Number.isNaN(Number(x))) return "sin";
   const v = Number(x);
-  return v >= 0.9 ? "ok" : v >= 0.7 ? "med" : "bajo";
+  return v >= 0.9 ? "ok" : v >= 0.75 ? "med" : "bajo";
 }
 
 export function textoEstado(e) {
