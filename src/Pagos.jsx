@@ -5638,7 +5638,7 @@ function ConciliacionTercerosMX({ usuario }) {
             )}
             {[...pend, ...omit].map(c => (
               <div key={c.linea_id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, padding: "4px 0", borderTop: "1px solid #fde7d2", color: c.omitido ? "#94a3b8" : "#334155" }}>
-                <span style={{ minWidth: 70, fontWeight: 700 }}>{c.tipo === "pnr" ? "PNR" : "No show"}</span>
+                <span style={{ minWidth: 70, fontWeight: 700 }}>{c.tipo === "pnr" ? "PNR" : String(c.tipo || "").startsWith("cancel") ? "Cancelación" : "No show"}</span>
                 <span style={{ minWidth: 80 }}>{fmtFechaDDMM(c.fecha)}</span>
                 <span style={{ minWidth: 90 }}>{c.placa || "—"}</span>
                 <span style={{ flex: 1 }}>{c.empresa_nombre} · {c.service_center}</span>
@@ -5651,7 +5651,7 @@ function ConciliacionTercerosMX({ usuario }) {
                   // Un solo lado (23-nov-2026): los no show y PNR se agregan a la
                   // prefactura SOLO desde la pestaña Cobros. Aquí solo se informa.
                   <span style={{ minWidth: 170, fontSize: 11, color: "#475569" }}>
-                    Publicado · falta en prefactura · agrégalo en <b>Cobros → {c.tipo === "pnr" ? "PNR" : "No show"}</b>
+                    Publicado · falta en prefactura · agrégalo en <b>Cobros → {c.tipo === "pnr" ? "PNR" : String(c.tipo || "").startsWith("cancel") ? "Cancelaciones" : "No show"}</b>
                   </span>
                 )}
               </div>
