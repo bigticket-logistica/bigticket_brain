@@ -26,6 +26,7 @@ import CuidadoActivoCL from "./cl/CuidadoActivo";
 import IndicadoresCL from "./cl/Indicadores";
 import AyudaCL from "./cl/Ayuda";
 import ModuloMantenedorCL from "./cl/Mantenedor";
+import ControlAyF from "./ControlAyF";
 const PIPE_ID = "306833898";
 
 // Devuelve el periodo "operativo" actual (mes en México) en formato YYYY-MM
@@ -154,7 +155,11 @@ const MODULOS_LABELS = {
   contabilidad: "Contabilidad",
   salud: "Salud del sistema",
   configuracion: "Configuración",
+  control_ayf: "Control AyF",
 };
+// Control de AyF: solo decide si aparece la pestaña; el acceso real lo restringe la base (ayf.acceso_control).
+const CONTROL_AYF_EMAILS = ["alejandra.degollada@bigticket.cl", "esteban.dussaut@bigticket.cl", "eduardo.stine@bigticket.cl"];
+const esControlAyF = (u) => !!u?.email && CONTROL_AYF_EMAILS.includes(String(u.email).toLowerCase());
 const USUARIOS = {
   // Opcional por usuario: paises: ["Chile"] o ["México"] para restringir qué operación ve.
   // Si se omite, el usuario ve todas las operaciones disponibles (PAISES_DISPONIBLES).
@@ -8913,9 +8918,10 @@ export default function App() {
 
   const modsCodigo = modulosVisibles(pais, usuario.rol);
   // Chile: si el usuario tiene filas en el mantenedor, manda el mantenedor (solo módulos conocidos de Chile); si no, el código
-  const mods = pais === "Chile" && accesosCL && Array.isArray(accesosCL.modulos)
+  const modsBase = pais === "Chile" && accesosCL && Array.isArray(accesosCL.modulos)
     ? MODULOS_POR_PAIS.Chile.superadmin.filter((k) => accesosCL.modulos.includes(k))
     : modsCodigo;
+  const mods = esControlAyF(usuario) ? [...modsBase, "control_ayf"] : modsBase;
   const tabActivo = mods.includes(tab) ? tab : (mods[0] || null);
   const paisCfg = PAIS_SELECT_CFG[pais] || null;
   return (
@@ -8925,6 +8931,7 @@ export default function App() {
         tab={tabActivo} onTab={setTab} onCambiarPais={cambiarPais} onLogout={handleLogout}
         ocultas={pais === "Chile" && accesosCL ? accesosCL.ocultas : null}
         extra={pais === "Chile" ? <><CampanaAvisosCL usuario={usuario} onIr={(m) => { if (mods.includes(m)) setTab(m); }} /><AyudaCL usuario={usuario} /></> : null}>
+        {tabActivo === "control_ayf" && esControlAyF(usuario) && <ControlAyF usuario={usuario} />}
         {tabActivo === "pool_meli_mx" && <ModuloPoolMeliMX usuario={usuario} />}
         {tabActivo === "certificaciones" && <ModuloCertificacionesMadre />}
         {tabActivo === "empresas" && <ModuloEmpresas />}
