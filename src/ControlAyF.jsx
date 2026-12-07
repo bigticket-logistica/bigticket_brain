@@ -5,8 +5,10 @@ import {
   sesionControl, entrarControl, salirControl,
   resumenMes, resumenIndicadores, resumenVolumen, resumenExcepciones,
   listarPersonas, listarAusencias, pendientesActividades,
+  informeVistaPrevia, informeEnviarPrueba, informesEnviados,
 } from "./ayfControl";
 import {
+  textoTipoInforme, textoEstadoEnvio, extraerVistaPrevia,
   porcentaje, claseDeSemaforo, textoEstadoMaqueta, diaCorto, lineaQuedoEn,
   nombreMes, armarMatriz, textoCelda, textoMotivo, diasDelMes,
 } from "./controlAyfVista";
@@ -124,6 +126,104 @@ function Seccion({ titulo, sub, children }) {
   );
 }
 
+function Informes() {
+  const [tipo, setTipo] = useState("diario");
+  const [vista, setVista] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmar, setConfirmar] = useState(false);
+  const [envio, setEnvio] = useState({ estado: "", msg: "" });
+  const [envios, setEnvios] = useState([]);
+  const [errEnvios, setErrEnvios] = useState("");
+
+  const cargarEnvios = useCallback(async () => {
+    setErrEnvios("");
+    try { setEnvios(lista(await informesEnviados())); } catch (e) { setErrEnvios(e.message || String(e)); }
+  }, []);
+
+  useEffect(() => { cargarEnvios(); }, [cargarEnvios]);
+
+  useEffect(() => {
+    let vivo = true;
+    setCargando(true); setError(""); setVista(null); setConfirmar(false);
+    informeVistaPrevia(tipo)
+      .then((r) => { if (vivo) setVista(extraerVistaPrevia(r)); })
+      .catch((e) => { if (vivo) setError(e.message || String(e)); })
+      .then(() => { if (vivo) setCargando(false); });
+    return () => { vivo = false; };
+  }, [tipo]);
+
+  const enviarPrueba = async () => {
+    setConfirmar(false);
+    setEnvio({ estado: "cargando", msg: "" });
+    try {
+      await informeEnviarPrueba(tipo);
+      setEnvio({ estado: "ok", msg: "Prueba enviada (o puesta en cola) a camilo.naranjo@btfactorylabs.com." });
+    } catch (e) {
+      setEnvio({ estado: "error", msg: e.message || String(e) });
+    }
+    cargarEnvios();
+  };
+
+  return (
+    <>
+      <div className="cay-areas" role="group" aria-label="Tipo de correo">
+        <button type="button" aria-pressed={String(tipo === "diario")} onClick={() => setTipo("diario")}>Correo diario</button>
+        <button type="button" aria-pressed={String(tipo === "mensual")} onClick={() => setTipo("mensual")}>Correo mensual</button>
+      </div>
+      <div className="cay-card">
+        <div className="sec-title">Vista previa con datos de prueba</div>
+        <div className="sec-sub">Vista previa con datos de prueba. Es el mismo correo que arma la base.</div>
+        {cargando && <p className="cay-vacio">Cargando…</p>}
+        {error && <div className="cay-err">{error}</div>}
+        {vista && vista.asunto && <p className="cay-info"><strong>Asunto:</strong> {vista.asunto}</p>}
+        {vista && (vista.html
+          ? <iframe title="Vista previa del correo" sandbox="" srcDoc={vista.html} style={{ width: "100%", height: 560, border: "1px solid #e3e6ea", borderRadius: 8, background: "#fff" }} />
+          : <p className="cay-vacio">La base no devolvió contenido para esta vista previa.</p>)}
+      </div>
+      <div className="cay-card">
+        <div className="sec-title">Prueba de envío</div>
+        <div className="sec-sub">Se envía solo a camilo.naranjo@btfactorylabs.com</div>
+        {!confirmar ? (
+          <button className="cay-btn" disabled={envio.estado === "cargando"} onClick={() => setConfirmar(true)}>
+            {envio.estado === "cargando" ? "Enviando…" : "Enviarme una prueba"}
+          </button>
+        ) : (
+          <div className="cay-top">
+            <span>¿Enviar la prueba del {tipo === "diario" ? "correo diario" : "correo mensual"}?</span>
+            <button className="cay-btn" onClick={enviarPrueba}>Sí, enviar</button>
+            <button className="cay-btn sec" onClick={() => setConfirmar(false)}>Cancelar</button>
+          </div>
+        )}
+        {envio.estado === "ok" && <p className="cay-info">{envio.msg}</p>}
+        {envio.estado === "error" && <div className="cay-err">{envio.msg}</div>}
+      </div>
+      <div className="cay-card">
+        <div className="sec-title">Envíos recientes</div>
+        <p className="cay-info">Los envíos reales a Jefaturas están apagados hasta el OK de Camilo.</p>
+        <div className="cay-top"><button className="cay-btn sec" onClick={cargarEnvios}>Actualizar envíos</button></div>
+        {errEnvios && <div className="cay-err">{errEnvios}</div>}
+        {!errEnvios && !envios.length ? <p className="cay-vacio">Aún no hay envíos registrados.</p> : (
+          <div className="cay-scroll">
+            <table>
+              <thead><tr><th>Tipo</th><th>Periodo</th><th>Destinatario</th><th>Estado</th><th>Intentos</th></tr></thead>
+              <tbody>
+                {envios.map((r, i) => (
+                  <tr key={r.id || i}>
+                    <td>{textoTipoInforme(r.tipo)}</td><td>{f10(r.periodo)}</td><td>{r.destinatario}</td>
+                    <td><span className={"cay-pill " + (r.estado === "enviado" ? "ok" : r.estado === "fallido" ? "bajo" : "sin")}>{textoEstadoEnvio(r.estado)}</span></td>
+                    <td>{r.intentos ?? 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 function Ingreso({ correoInicial, onListo }) {
   const [correo, setCorreo] = useState(correoInicial || "");
   const [clave, setClave] = useState("");
@@ -157,6 +257,7 @@ export default function ControlAyF({ usuario }) {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
   const [areaSel, setAreaSel] = useState(null);
+  const [seccion, setSeccion] = useState("control");
 
   useEffect(() => { sesionControl().then((s) => setSesion(s ? true : false)).catch(() => setSesion(false)); }, []);
 
@@ -192,9 +293,14 @@ export default function ControlAyF({ usuario }) {
             <button className="cay-btn sec" onClick={cargar} disabled={cargando}>Actualizar</button>
             <button className="cay-btn sec" onClick={salir}>Cerrar sesión de Control</button>
           </div>
-          {cargando && <p className="cay-vacio">Cargando…</p>}
-          {error && <div className="cay-err">{error}</div>}
-          {datos && !error && (
+          <div className="cay-areas" role="group" aria-label="Sección">
+            <button type="button" aria-pressed={String(seccion === "control")} onClick={() => setSeccion("control")}>Control</button>
+            <button type="button" aria-pressed={String(seccion === "informes")} onClick={() => setSeccion("informes")}>Informes</button>
+          </div>
+          {seccion === "informes" && <Informes />}
+          {seccion === "control" && cargando && <p className="cay-vacio">Cargando…</p>}
+          {seccion === "control" && error && <div className="cay-err">{error}</div>}
+          {seccion === "control" && datos && !error && (
             <>
               {(() => {
                 const { personas: todas, dias: diasDatos, celdas } = armarMatriz(datos.mesD);
