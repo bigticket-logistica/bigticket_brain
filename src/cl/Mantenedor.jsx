@@ -26,6 +26,7 @@ import { useState, useEffect, useMemo } from "react";
 import { CalendarioRango, fechaCorta, difDias } from "./Maestro";
 import CuidadoActivoCL, { CA_MANTENEDORES } from "./CuidadoActivo";
 import { MantAccesosCL } from "./AccesosAvisos";
+import CuidadoClienteMant, { CC_MANTENEDORES, editoresCC } from "./CuidadoClienteMant";
 
 const CL_URL = "https://hmowsazntdjtsvdfgutn.supabase.co";
 const CL_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhtb3dzYXpudGRqdHN2ZGZndXRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MTc4NzgsImV4cCI6MjEwMDQ5Mzg3OH0.xAJokU0eFhof--d8R4uCRBr2-CJLzC5re0w1IPRqQR8";
@@ -113,6 +114,9 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
   const quien = (usuario && (usuario.nombre || usuario.email)) || "brain";
   const grupos = [...new Set(CA_MANTENEDORES.map((x) => x[2]))];
   const esCA = vista.startsWith("ca:");
+  // Grupo Cuidado al Cliente: solo lo ven quienes están en postventa_config_cl.cc_editores.
+  const [verCC, setVerCC] = useState(false);
+  useEffect(() => { editoresCC().then((l) => setVerCC(l.includes(String((usuario && usuario.email) || "").toLowerCase()))); }, [usuario]);
   const titulo = (t, c) => <div style={{ fontSize: 11, fontWeight: 800, color: c || NAVY, letterSpacing: ".4px", textTransform: "uppercase", margin: "2px 0 6px" }}>{t}</div>;
   return (
     <div className="mt-wrap">
@@ -135,6 +139,14 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
           <button className={`mt-chip ${vista === "gc" ? "on" : ""}`} onClick={() => setVista("gc")}>🎯 Gestión Cliente: reglas</button>
         </div>
       </div>
+      {verCC && (
+        <div className="mt-card" style={{ padding: "10px 14px", borderColor: vista.startsWith("cc:") ? NAVY : undefined }}>
+          {titulo("💬 Cuidado al Cliente")}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {CC_MANTENEDORES.map(([k, t]) => <button key={k} className={`mt-chip ${vista === "cc:" + k ? "on" : ""}`} onClick={() => setVista("cc:" + k)}>{t}</button>)}
+          </div>
+        </div>
+      )}
       <div className="mt-card" style={{ padding: "10px 14px", borderColor: esCA ? "#FF6600" : undefined }}>
         {titulo("🛠️ Cuidado de Activo", "#c2410c")}
         {grupos.map((g) => (
@@ -160,6 +172,7 @@ export default function ModuloMantenedorCL({ usuario } = {}) {
       {vista === "categorias" && <CategoriasObs quien={quien} />}
       {vista === "accesos" && <MantAccesosCL usuario={usuario} />}
       {vista === "gc" && <GestionClienteReglas quien={quien} usuario={usuario} />}
+      {verCC && vista.startsWith("cc:") && <CuidadoClienteMant sub={vista.slice(3)} quien={quien} />}
       {esCA && (
         <div>
           <div className="mt-sub">Cuidado de Activo › {(CA_MANTENEDORES.find((x) => "ca:" + x[0] === vista) || [])[2]} › <b>{(CA_MANTENEDORES.find((x) => "ca:" + x[0] === vista) || [])[1]}</b></div>
