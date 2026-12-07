@@ -1,5 +1,9 @@
 // Funciones puras de formato para la vista de Control de AyF (copiadas en chico de la Bitácora).
-export const PST = { C: "Hecho", P: "Parcial", N: "No se hizo", B: "Bloqueado" };
+// La base entrega el estado como palabra (Parcial, No, Bloqueado); se aceptan también las letras de la maqueta.
+export const PST = {
+  C: "Hecho", P: "Parcial", N: "No se hizo", B: "Bloqueado",
+  Hecho: "Hecho", Parcial: "Parcial", No: "No se hizo", Bloqueado: "Bloqueado",
+};
 const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
 // Porcentaje entero a partir de un índice 0..1; "—" si no hay dato.

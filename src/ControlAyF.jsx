@@ -48,7 +48,7 @@ function celda(k, v) {
   if (/indice|semaforo/i.test(k) && typeof v === "number") {
     return <span className={"cay-pill " + claseSemaforo(v)}>{porcentaje(v)}</span>;
   }
-  if (/^estado$/i.test(k) && typeof v === "string" && v.length === 1) return textoEstado(v);
+  if (/^estado$/i.test(k) && typeof v === "string" && textoEstado(v) !== "—") return textoEstado(v);
   if (/validad/i.test(k) && typeof v === "boolean") return v ? "🔒 Validado" : "Pendiente de validar en la Bitácora";
   if (typeof v === "boolean") return v ? "Sí" : "No";
   if (typeof v === "object") return JSON.stringify(v);

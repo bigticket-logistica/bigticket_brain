@@ -14,10 +14,16 @@ test("semáforo", () => {
 });
 test("estado y fecha", () => {
   assert.equal(textoEstado("P"), "Parcial");
+  assert.equal(textoEstado("Parcial"), "Parcial");
+  assert.equal(textoEstado("No"), "No se hizo");
+  assert.equal(textoEstado("Bloqueado"), "Bloqueado");
   assert.equal(diaCorto("2026-12-07"), "lun 7");
 });
 test("línea Quedó en", () => {
   assert.equal(lineaQuedoEn({ estado: "P", obs: "falta banco", expira: "2026-12-14" }), "Quedó en Parcial: falta banco. Nueva instancia el lun 14.");
   assert.equal(lineaQuedoEn({ estado: "N" }), "Quedó en No se hizo.");
+  assert.equal(lineaQuedoEn({ estado: "Parcial", obs: "falta banco", expira: "2026-12-14" }), "Quedó en Parcial: falta banco. Nueva instancia el lun 14.");
+  assert.equal(lineaQuedoEn({ estado: "No", obs: "sin datos" }), "Quedó en No se hizo: sin datos.");
+  assert.equal(lineaQuedoEn({ estado: "Bloqueado", expira: "2026-12-14" }), "Quedó en Bloqueado. Nueva instancia el lun 14.");
   assert.equal(lineaQuedoEn({}), "");
 });
