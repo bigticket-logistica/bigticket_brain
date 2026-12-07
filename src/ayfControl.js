@@ -3,6 +3,7 @@
 // no se usa .from() ni se expone validar, desbloquear, cerrar ni guardar.
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./shared";
+import { rangoMes } from "./controlAyfVista";
 
 export const clienteControl = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { storageKey: "btf-ayf-control-auth", persistSession: true, autoRefreshToken: true },
@@ -42,22 +43,19 @@ export async function entrarControl(correo, clave) {
   return true;
 }
 
-// Los resumen_* reciben { p_anio, p_mes } (números), como en el cliente de la Bitácora.
+// Lecturas: solo las funciones control_*, que verifican acceso_control() dentro de la base.
 // "mes" llega como "AAAA-MM".
 const partes = (mes) => {
   const [a, m] = String(mes).split("-").map(Number);
   return { p_anio: a, p_mes: m };
 };
-export const quienSoy = () => rpc("quien_soy");
-export const resumenMes = (mes) => rpc("resumen_mes", partes(mes));
-export const resumenIndicadores = (mes) => rpc("resumen_indicadores", partes(mes));
-export const resumenVolumen = (mes) => rpc("resumen_volumen", partes(mes));
-export const resumenExcepciones = (mes) => rpc("resumen_excepciones", partes(mes));
-export const listarPersonas = () => rpc("listar_personas");
-// HIPÓTESIS: listar_ausencias se llama igual que los resumen_*; si la base no lo acepta,
-// se reintenta sin parámetros y se filtra por mes en pantalla.
-export const listarAusencias = async (mes) => {
-  try { return await rpc("listar_ausencias", partes(mes)); }
-  catch (e) { return await rpc("listar_ausencias"); }
+export const resumenMes = (mes) => rpc("control_resumen_mes", partes(mes));
+export const resumenIndicadores = (mes) => rpc("control_indicadores", partes(mes));
+export const resumenVolumen = (mes) => rpc("control_volumen", partes(mes));
+export const resumenExcepciones = (mes) => rpc("control_excepciones", partes(mes));
+export const listarPersonas = () => rpc("control_personas");
+export const listarAusencias = (mes) => {
+  const { desde, hasta } = rangoMes(mes);
+  return rpc("control_ausencias", { p_desde: desde, p_hasta: hasta });
 };
-export const pendientesActividades = (persona) => rpc("pendientes_actividades", { p_persona: persona });
+export const pendientesActividades = () => rpc("control_pendientes");

@@ -6,7 +6,10 @@ import {
   resumenMes, resumenIndicadores, resumenVolumen, resumenExcepciones,
   listarPersonas, listarAusencias, pendientesActividades,
 } from "./ayfControl";
-import { porcentaje, claseSemaforo, textoEstado, diaCorto, lineaQuedoEn } from "./controlAyfVista";
+import {
+  porcentaje, claseDeSemaforo, textoEstadoMaqueta, diaCorto, lineaQuedoEn,
+  nombreMes, armarMatriz, textoCelda,
+} from "./controlAyfVista";
 
 const NAVY = "#002E5D";
 const NARANJA = "#FF6600";
@@ -28,6 +31,8 @@ const CSS = `
 .cay-pill{display:inline-block;padding:2px 8px;border-radius:10px;font-weight:700;font-size:12px}
 .cay-pill.ok{background:#e3f4e7;color:#1b6b34}.cay-pill.med{background:#fff1d6;color:#8a5a00}
 .cay-pill.bajo{background:#fde3e1;color:#b3261e}.cay-pill.sin{background:#eceff3;color:#555}
+.cay-kpis{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.cay-kpi{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:10px 14px}
 .cay-info{margin:2px 0 0;font-size:13px;color:#666}
 `;
 
@@ -35,36 +40,62 @@ const mesActual = () => {
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
 };
+const hoyISO = () => {
+  const d = new Date();
+  return mesActual() + "-" + String(d.getDate()).padStart(2, "0");
+};
 const lista = (x) => (Array.isArray(x) ? x : x && typeof x === "object" ? [x] : []);
-const etiqueta = (k) => String(k).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const f10 = (f) => String(f || "").slice(0, 10);
+const num = (n) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString("es-CL") : "—");
 
-function celda(k, v) {
-  if (v === null || v === undefined || v === "") return "—";
-  // Semáforo textual que entrega la base (verde / amarillo / rojo): se pinta tal cual.
-  if (/semaforo/i.test(k) && typeof v === "string") {
-    const c = /verde|ok/i.test(v) ? "ok" : /amarill|ambar|ámbar/i.test(v) ? "med" : /roj|bajo/i.test(v) ? "bajo" : "sin";
-    return <span className={"cay-pill " + c}>{v}</span>;
-  }
-  if (/indice|semaforo/i.test(k) && typeof v === "number") {
-    return <span className={"cay-pill " + claseSemaforo(v)}>{porcentaje(v)}</span>;
-  }
-  if (/^estado$/i.test(k) && typeof v === "string" && textoEstado(v) !== "—") return textoEstado(v);
-  if (/validad/i.test(k) && typeof v === "boolean") return v ? "🔒 Validado" : "Pendiente de validar en la Bitácora";
-  if (typeof v === "boolean") return v ? "Sí" : "No";
-  if (typeof v === "object") return JSON.stringify(v);
-  return String(v);
+// Ausencia de una persona en un día (columnas de control_ausencias: persona_id, desde, hasta, motivo).
+function ausenciaDe(aus, personaId, fecha) {
+  return lista(aus).find((a) => a.persona_id === personaId && f10(a.desde) <= fecha && fecha <= f10(a.hasta || a.desde));
 }
 
-function Tabla({ filas, vacio }) {
-  const f = lista(filas);
-  if (!f.length) return <p className="cay-vacio">{vacio}</p>;
-  const cols = Object.keys(f[0]);
+function Matriz({ filas, aus }) {
+  const hoy = hoyISO();
+  const { personas, dias, celdas } = armarMatriz(filas);
+  if (!personas.length) return <p className="cay-vacio">Aún no hay registros en este mes.</p>;
   return (
     <div className="cay-scroll">
       <table>
-        <thead><tr>{cols.map((c) => <th key={c}>{etiqueta(c)}</th>)}</tr></thead>
+        <thead>
+          <tr><th>Día</th>{personas.map((p) => <th key={p.id}>{p.nombre}</th>)}</tr>
+        </thead>
         <tbody>
-          {f.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c}>{celda(c, r[c])}</td>)}</tr>)}
+          {dias.map((d) => (
+            <tr key={d}>
+              <td>{diaCorto(d)}</td>
+              {personas.map((p) => {
+                const fila = celdas.get(p.id + "_" + d);
+                const a = !fila && ausenciaDe(aus, p.id, d);
+                if (a) return <td key={p.id}><span className="cay-pill sin">Ausente{a.motivo ? " · " + a.motivo : ""}</span></td>;
+                const c = textoCelda(fila, d, hoy);
+                return (
+                  <td key={p.id}>
+                    <span className={"cay-pill " + c.clase}>{c.texto}</span>
+                    {fila && fila.validado === true && <div className="cay-info" title={fila.validado_en ? "Validado el " + diaCorto(fila.validado_en) : ""}>🔒 Validado</div>}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TablaVolumen({ filas }) {
+  const f = lista(filas);
+  if (!f.length) return <p className="cay-vacio">Sin cantidades registradas.</p>;
+  return (
+    <div className="cay-scroll">
+      <table>
+        <thead><tr><th>Persona</th><th>Actividad</th><th>Concepto</th><th>Total mes</th></tr></thead>
+        <tbody>
+          {f.map((r, i) => <tr key={i}><td>{r.persona}</td><td>{r.actividad}</td><td>{r.concepto}</td><td>{num(r.total_mes)}</td></tr>)}
         </tbody>
       </table>
     </div>
@@ -119,19 +150,11 @@ export default function ControlAyF({ usuario }) {
   const cargar = useCallback(async () => {
     setCargando(true); setError(""); setDatos(null);
     try {
-      const [mesD, ind, vol, exc, per, aus] = await Promise.all([
+      const [mesD, ind, vol, exc, aus, pend] = await Promise.all([
         resumenMes(mes), resumenIndicadores(mes), resumenVolumen(mes),
-        resumenExcepciones(mes), listarPersonas(), listarAusencias(mes),
+        resumenExcepciones(mes), listarAusencias(mes), pendientesActividades(),
       ]);
-      const personas = lista(per);
-      const pend = [];
-      for (const p of personas) {
-        const id = p.id ?? p.persona_id ?? p.persona;
-        if (id === undefined || id === null) continue;
-        const r = lista(await pendientesActividades(id));
-        r.forEach((x) => pend.push({ ...x, _persona: p.nombre || p.email || String(id) }));
-      }
-      setDatos({ mesD, ind, vol, exc, per: personas, aus, pend });
+      setDatos({ mesD, ind, vol, exc, aus, pend: lista(pend) });
     } catch (e) {
       setError(e.message || String(e));
     }
@@ -160,23 +183,38 @@ export default function ControlAyF({ usuario }) {
           {error && <div className="cay-err">{error}</div>}
           {datos && !error && (
             <>
-              <Seccion titulo="Indicadores por persona" sub="El semáforo lo entrega la base.">
-                <Tabla filas={datos.ind} vacio="Sin indicadores en este mes." />
+              <h3>{nombreMes(mes)}</h3>
+              <div className="cay-kpis">
+                {armarMatriz(datos.mesD).personas.map((p) => {
+                  const i = lista(datos.ind).find((x) => x.persona_id === p.id) || {};
+                  const sin = i.dias_sin_envio;
+                  return (
+                    <div key={p.id} className="cay-kpi">
+                      <span className={"cay-pill " + claseDeSemaforo(i.semaforo, i.indice)}>{porcentaje(i.indice)}</span>
+                      <div className="cay-info">{p.nombre}{sin ? " · " + sin + " día(s) sin envío" : ""}</div>
+                    </div>
+                  );
+                })}
+              </div>
+              <Seccion titulo="Registros del mes por persona y día">
+                <Matriz filas={datos.mesD} aus={datos.aus} />
               </Seccion>
-              <Seccion titulo="Registros del mes por persona y día" sub="Solo se mira: 🔒 Validado o «Pendiente de validar en la Bitácora».">
-                <Tabla filas={datos.mesD} vacio="Sin registros en este mes." />
-              </Seccion>
-              <Seccion titulo="Volumen"><Tabla filas={datos.vol} vacio="Sin cantidades registradas." /></Seccion>
+              <Seccion titulo="Volumen del mes"><TablaVolumen filas={datos.vol} /></Seccion>
               <Seccion titulo="Excepciones y observaciones">
-                <Tabla filas={datos.exc} vacio="Sin excepciones ni observaciones." />
+                {!lista(datos.exc).length ? <p className="cay-vacio">Sin excepciones ni observaciones registradas.</p> : (
+                  lista(datos.exc).map((e, i) => (
+                    <div key={i} style={{ marginBottom: 10 }}>
+                      <strong>{e.actividad}</strong> — {textoEstadoMaqueta(e.estado)}
+                      <p className="cay-info">{diaCorto(e.fecha)} · {e.persona}{e.nota ? " · " + e.nota : ""}</p>
+                    </div>
+                  ))
+                )}
               </Seccion>
-              <Seccion titulo="Personas"><Tabla filas={datos.per} vacio="Sin personas." /></Seccion>
-              <Seccion titulo="Ausencias"><Tabla filas={datos.aus} vacio="Sin ausencias en este mes." /></Seccion>
               <Seccion titulo="Pendientes de días anteriores">
                 {!datos.pend.length ? <p className="cay-vacio">Sin actividades pendientes de días anteriores.</p> : (
                   datos.pend.map((x, i) => (
                     <div key={i} style={{ marginBottom: 10 }}>
-                      <strong>{x._persona}</strong> · {x.actividad}
+                      <strong>{x.persona}</strong> · {x.actividad}
                       {x.dia && <span className="cay-info"> · pendiente desde {diaCorto(x.dia)}</span>}
                       {lineaQuedoEn(x) && <p className="cay-info">{lineaQuedoEn(x)}</p>}
                     </div>
