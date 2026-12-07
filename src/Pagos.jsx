@@ -9248,7 +9248,9 @@ function AyudantesDetalleDia({ usuario }) {
   // El VPS corre un solo barrido a la vez, para cualquier fecha y cualquier
   // persona. Esto pregunta su estado real, así el botón queda bloqueado para
   // todos los días mientras haya una recuperación corriendo.
-  const [barridoVps, setBarridoVps] = useState(null);  // { fecha, iniciado } o null
+  const [barridoVps, setBarridoVps] = useState(null);  // { fecha, iniciado, estado, origen, rutas } o null
+  // Última corrida terminada SIN poder leer (sin sesión de MELI o sesión caída): se muestra como aviso
+  const [avisoSesion, setAvisoSesion] = useState(null);
 
   // ── Aprobación de ayudantes (movida desde Consolidaciones Bitácora) ──
   const [maestro, setMaestro] = useState([]);          // vw_maestro_supervisores_auto del día
@@ -10006,8 +10008,8 @@ function AyudantesDetalleDia({ usuario }) {
           let estado = m.estado;
           // Arrancó a insertar → en curso. 4 min sin una sola inserción → falló.
           if (crecio) estado = "corriendo";
-          else if (estado === "esperando" && minsTotal > 4) estado = "sin_señal";
-          else if (estado === "corriendo" && minsSinCambio > 6) estado = "ok";
+          else if (estado === "esperando" && minsTotal > 12) estado = "sin_señal";   // el servidor guarda al terminar cada ruta (~4 min) y toma la solicitud en ≤1 min
+          else if (estado === "corriendo" && minsSinCambio > 15) estado = "ok";   // rutas grandes tardan ~8 min entre inserciones
           return {
             ...m, actual,
             ultimoCambio: crecio ? ahora : m.ultimoCambio,
@@ -10021,118 +10023,103 @@ function AyudantesDetalleDia({ usuario }) {
     return () => { vivo = false; clearInterval(id); };
   }, [flujoMonitor?.estado, flujoMonitor?.fecha]);
 
-  // ── Estado real del barrido en el VPS ──
-  // Devuelve { fecha, iniciado } si hay uno corriendo, null si está libre,
+  // ── Estado real de las corridas de ayudantes en el VPS (7-dic-2026) ──
+  // Fuente única: tabla helpers_solicitudes. La escribe el vigilante del VPS
+  // (helpers-watch): corridas pedidas desde este botón y las automáticas de cada hora.
+  // Devuelve { fecha, iniciado, ... } si hay una activa, null si está libre,
   // y undefined si no se pudo consultar (en ese caso no se bloquea a ciegas).
   const consultarBarridoVps = async () => {
     try {
-      const r = await fetch(N8N_WEBHOOK_ESTADO_HELPERS, { method: "GET" });
-      if (!r.ok) return undefined;
-      const j = await r.json();
-      if (!j || j.ok !== true) return undefined;
-      const v = j.corriendo ? { fecha: j.fecha || null, iniciado: j.iniciado || null } : null;
+      const { data, error } = await sb.from("helpers_solicitudes")
+        .select("id, fecha, origen, solicitado_por, estado, creado_at, iniciado_at, terminado_at, rutas_pendientes_inicio, rutas_pendientes_fin, mensaje")
+        .order("creado_at", { ascending: false }).limit(10);
+      if (error) throw error;
+      const filasSol = data || [];
+      const activa = filasSol.find(x => x.estado === "pendiente" || x.estado === "corriendo") || null;
+      const v = activa ? {
+        id: activa.id, fecha: activa.fecha || null, estado: activa.estado, origen: activa.origen,
+        iniciado: activa.iniciado_at || activa.creado_at || null, rutas: activa.rutas_pendientes_inicio,
+      } : null;
       setBarridoVps(v);
+      // Aviso: la última corrida terminada no pudo leer por la sesión de MELI (últimas 24 h)
+      const ultimaTerminada = filasSol.find(x => !["pendiente", "corriendo"].includes(x.estado)) || null;
+      const reciente = ultimaTerminada && (Date.now() - new Date(ultimaTerminada.terminado_at || ultimaTerminada.creado_at).getTime()) < 24 * 3600 * 1000;
+      setAvisoSesion(reciente && ["sin_sesion", "sesion_caida"].includes(ultimaTerminada.estado) ? ultimaTerminada : null);
       return v;
     } catch (e) {
-      console.warn("Estado del barrido:", e.message || e);
+      console.warn("Estado de las corridas de ayudantes:", e.message || e);
       return undefined;
     }
   };
 
-  // Se consulta al abrir la pantalla y al cambiar de día. Mientras hay un
-  // barrido corriendo se vuelve a consultar cada 3 minutos, para liberar el
-  // botón solo cuando termine. Si está libre no se sigue consultando.
+  // Se consulta al abrir la pantalla, al cambiar de día y luego cada minuto
+  // (lectura liviana de una tabla): así el botón se bloquea apenas parte una
+  // corrida (también las automáticas) y se libera apenas termina.
   useEffect(() => { consultarBarridoVps(); }, [fecha]);
   useEffect(() => {
-    if (!barridoVps) return undefined;
-    const id = setInterval(consultarBarridoVps, 180000);
+    const id = setInterval(consultarBarridoVps, 60000);
     return () => clearInterval(id);
-  }, [barridoVps?.iniciado, barridoVps?.fecha]);
+  }, []);
 
   const textoBarridoVps = () => {
     if (!barridoVps) return "";
+    if (barridoVps.estado === "pendiente") {
+      return `Recuperación de ayudantes del ${barridoVps.fecha} solicitada. El servidor la toma en menos de 1 minuto.`;
+    }
     const desde = barridoVps.iniciado ? new Date(barridoVps.iniciado) : null;
     const ok = desde && !isNaN(desde);
     const hora = ok ? desde.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }) : null;
     const mins = ok ? Math.max(0, Math.round((Date.now() - desde.getTime()) / 60000)) : null;
-    return `Hay una recuperación de ayudantes corriendo${barridoVps.fecha ? ` para el ${barridoVps.fecha}` : ""}${hora ? `, iniciada a las ${hora} hrs (hace ${mins} min)` : ""}. El servidor hace una sola a la vez: el botón queda bloqueado para todos los días y se libera solo cuando termine.`;
+    const tipo = barridoVps.origen === "automatico" ? "automática (cada hora)" : barridoVps.origen === "brain" ? "pedida desde el Brain" : "manual";
+    return `Hay una recuperación de ayudantes ${tipo} corriendo${barridoVps.fecha ? ` para el ${barridoVps.fecha}` : ""}${barridoVps.rutas ? ` (${barridoVps.rutas} ruta(s))` : ""}${hora ? `, iniciada a las ${hora} hrs (hace ${mins} min)` : ""}. El servidor hace una sola a la vez: el botón se libera solo cuando termine.`;
   };
 
-  // ── Disparar flujo n8n: SELECTIVO (solo incompletas) o día completo ──
+  // ── Pedir la recuperación al VPS: deja una solicitud y el vigilante la corre ──
+  // El servidor lee SOLO las rutas con ayudante al cierre que todavía no tienen
+  // quién entregó, con una sesión de MELI fresca; si MELI deja de responder, se
+  // detiene sin guardar rutas vacías y lo que falte se reintenta solo cada hora.
   const ejecutarFlujo = async () => {
-    if (N8N_WEBHOOK_RERUN_HELPERS.includes("REEMPLAZAR")) {
-      setMsgFlujo("❌ Falta configurar la URL del webhook n8n (constante N8N_WEBHOOK_RERUN_HELPERS).");
-      return;
-    }
     // Antes de preguntar nada: ¿el servidor ya está ocupado con otro día?
     const enCurso = await consultarBarridoVps();
     if (enCurso) { setMsgFlujo(""); return; }
-    // Rutas a reparar: las marcadas INCOMPLETO o SIN_DETALLE en esta vista
     const rutasReparar = detalleEntregas
       .filter(f => f.estado === "INCOMPLETO" || f.estado === "SIN_DETALLE")
       .map(f => f.id_ruta);
-    const esSelectivo = rutasReparar.length > 0;
-    // Ritmo medido en el VPS (nov-2026): 4 a 6 segundos por paquete, unos 7 minutos por ruta.
-    const minutos = esSelectivo ? Math.max(7, Math.round(rutasReparar.length * 7)) : null;
-    const duracion = minutos === null ? "" : (minutos < 90 ? `${minutos} min` : `${(minutos / 60).toFixed(1).replace(".", ",")} horas`);
-
-    const confirmacion = esSelectivo
-      ? `¿Reparar ${rutasReparar.length} ruta(s) incompleta(s) del ${fecha}?\n\nEl barrido recorrerá SOLO esas rutas (~${duracion}). Mientras corre no se puede lanzar otro. Requiere sesión MELI vigente (extensión Don B Sync).`
-      : `No hay rutas incompletas para ${fecha} — todo está al 100%.\n\n¿Ejecutar igualmente el barrido del día COMPLETO? Puede tardar varias horas (unos 7 minutos por ruta) y mientras corre no se puede lanzar otro.`;
-    if (!window.confirm(confirmacion)) return;
+    if (rutasReparar.length === 0) {
+      setMsgFlujo(`✅ No hay rutas incompletas para el ${fecha}: todo está leído. Si una ruta se ve "solo chofer", es porque así lo registró MELI.`);
+      return;
+    }
+    // Ritmo medido en el VPS (dic-2026): unos 3 a 4 minutos por ruta.
+    const minutos = Math.max(5, Math.round(rutasReparar.length * 3.5));
+    const duracion = minutos < 90 ? `${minutos} min` : `${(minutos / 60).toFixed(1).replace(".", ",")} horas`;
+    if (!window.confirm(`¿Recuperar ${rutasReparar.length} ruta(s) incompleta(s) del ${fecha}?\n\nEl servidor leerá solo esas rutas (~${duracion}). Mientras corre no se puede lanzar otra. Igual se recuperan solas cada hora; esto solo adelanta la corrida.`)) return;
 
     setDisparando(true);
     setMsgFlujo("");
-    // Baseline ANTES de disparar: el monitor compara contra esto para saber si
-    // el trabajo realmente insertó algo (Arreglo 1).
     let baseline = null;
     try { baseline = await contarPaquetesDia(fecha); }
     catch (e) { console.warn("No se pudo tomar baseline de paquetes:", e.message || e); }
     try {
-      const payload = esSelectivo ? { fecha, id_rutas: rutasReparar } : { fecha };
-      const r = await fetch(N8N_WEBHOOK_RERUN_HELPERS, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!r.ok) {
-        // n8n responde JSON { estado, mensaje, en_curso } cuando el VPS está ocupado o la sesión venció
-        let cuerpo = null;
-        try { cuerpo = await r.json(); } catch (_) { cuerpo = null; }
-        const err = new Error((cuerpo && cuerpo.mensaje) || `HTTP ${r.status}`);
-        err.estado = (cuerpo && cuerpo.estado) || null;
-        err.enCurso = (cuerpo && cuerpo.en_curso) || null;
-        throw err;
+      const { error } = await sb.from("helpers_solicitudes").insert({ fecha, origen: "brain", estado: "pendiente", solicitado_por: quien() });
+      if (error) {
+        if (error.code === "23505") {
+          // Ya hay una corrida activa (de cualquier día o persona): no es una falla, hay que esperar
+          await consultarBarridoVps();
+          setMsgFlujo("⏳ Ya hay una recuperación de ayudantes en curso. No se lanzó otra. Espera a que termine y vuelve a intentar.");
+        } else {
+          setMsgFlujo(`❌ No se pudo pedir la recuperación: ${error.message}`);
+        }
+        setDisparando(false);
+        return;
       }
-      setBarridoVps({ fecha, iniciado: new Date().toISOString() });
+      await consultarBarridoVps();
       if (baseline !== null) {
         const ahora = Date.now();
-        setFlujoMonitor({
-          fecha, inicio: ahora, ultimoCambio: ahora,
-          baseline, actual: baseline,
-          rutas: esSelectivo ? rutasReparar.length : null,
-          estado: "esperando",
-        });
+        setFlujoMonitor({ fecha, inicio: ahora, ultimoCambio: ahora, baseline, actual: baseline, rutas: rutasReparar.length, estado: "esperando" });
       }
-      setMsgFlujo(esSelectivo
-        ? `✅ Reparación disparada ${new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })} hrs · ${rutasReparar.length} ruta(s) del ${fecha} (~${duracion}). Vuelve más tarde y presiona ↻ Refrescar.`
-        : `✅ Barrido del día completo disparado ${new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })} hrs para ${fecha}. Puede tardar varias horas. Vuelve más tarde y presiona ↻ Refrescar.`);
+      setMsgFlujo(`✅ Recuperación pedida ${new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })} hrs · ${rutasReparar.length} ruta(s) del ${fecha} (~${duracion}). Vuelve más tarde y presiona ↻ Refrescar.`);
     } catch (e) {
-      if (e.estado === "ocupado") {
-        // Ya hay un barrido corriendo en el VPS: no es una falla, hay que esperar
-        const c = e.enCurso || {};
-        setBarridoVps({ fecha: c.fecha || null, iniciado: c.iniciado || null });
-        const desde = c.iniciado ? new Date(c.iniciado) : null;
-        const hora = desde && !isNaN(desde) ? desde.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }) : null;
-        const mins = desde && !isNaN(desde) ? Math.max(0, Math.round((Date.now() - desde.getTime()) / 60000)) : null;
-        setMsgFlujo(`⏳ Ya hay un barrido de ayudantes corriendo${c.fecha ? ` para el ${c.fecha}` : ""}${hora ? `, iniciado a las ${hora} hrs (hace ${mins} min)` : ""}. No se lanzó uno nuevo. Espera a que termine y vuelve a intentar.`);
-      } else if (e.estado === "error_sesion") {
-        setMsgFlujo("❌ La sesión MELI está vencida o vacía. Refréscala con la extensión Don B Sync y vuelve a intentar.");
-      } else if (e.estado === "error_vps") {
-        setMsgFlujo(`❌ El servidor del barrido respondió con error: ${e.message}`);
-      } else {
-        setMsgFlujo(`❌ No se pudo disparar el flujo: ${e.message}. Revisa que el workflow webhook esté activo en n8n y que la sesión MELI esté vigente.`);
-      }
+      setMsgFlujo(`❌ No se pudo pedir la recuperación: ${e.message || e}`);
     }
     setDisparando(false);
   };
@@ -10253,17 +10240,27 @@ function AyudantesDetalleDia({ usuario }) {
               cursor: botonBloqueado ? "not-allowed" : "pointer",
               whiteSpace: "nowrap" }}>
             {disparando ? "Disparando..."
-              : barridoVps ? `⏳ Recuperando${barridoVps.fecha ? ` el ${barridoVps.fecha}` : ""}…`
+              : barridoVps ? (barridoVps.estado === "pendiente" ? "⏳ Solicitud enviada…" : `⏳ Recuperando${barridoVps.fecha ? ` el ${barridoVps.fecha}` : ""}…`)
               : (flujoMonitor && flujoMonitor.estado === "esperando") ? "⏳ Esperando que arranque…"
               : (flujoMonitor && flujoMonitor.estado === "corriendo") ? "⏳ Flujo en curso…"
               : (detalleEntregas.some(f => f.estado === "INCOMPLETO" || f.estado === "SIN_DETALLE")
                 ? `▶ Reparar ${detalleEntregas.filter(f => f.estado === "INCOMPLETO" || f.estado === "SIN_DETALLE").length} incompletas del ${fecha}`
-                : `▶ Ejecutar flujo del ${fecha}`)}
+                : `✓ ${fecha} completo`)}
           </button>
         </div>
         {barridoVps && (
           <div style={{ marginTop: 10, padding: "8px 10px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 4, fontSize: 12, color: "#92400e" }}>
             ⏳ {textoBarridoVps()}
+          </div>
+        )}
+        {avisoSesion && !barridoVps && (
+          <div style={{ marginTop: 10, padding: "10px 12px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 4, fontSize: 12, color: "#991b1b", lineHeight: 1.5 }}>
+            <b>❌ {avisoSesion.estado === "sin_sesion" ? "No se pudieron leer los ayudantes: no hay sesión de MELI fresca" : "La lectura de ayudantes se detuvo: MELI dejó de responder con la sesión"}</b>
+            {` (${avisoSesion.fecha}, ${fmtFechaHoraMX(avisoSesion.terminado_at || avisoSesion.creado_at)}).`}
+            {avisoSesion.rutas_pendientes_fin ? ` Quedan ${avisoSesion.rutas_pendientes_fin} ruta(s) sin leer.` : ""}
+            <div style={{ marginTop: 4, color: "#7f1d1d" }}>
+              Basta con que un líder de la Torre abra <b>envios.adminml.com</b> con la extensión Don B activa. El servidor reintenta solo cada hora (a las :30) y estas rutas se completan sin hacer nada más. Mientras no aparezca el dato, no rechaces esas rutas como "solo chofer".
+            </div>
           </div>
         )}
         {msgFlujo && (
@@ -10280,16 +10277,16 @@ function AyudantesDetalleDia({ usuario }) {
           const cfg = {
             esperando: { bg: "#fffbeb", borde: "#fde68a", color: "#92400e", icono: "⏳",
               titulo: "Esperando la primera inserción",
-              texto: `Disparado hace ${minsTotal} min. n8n respondió OK, pero todavía no llegan paquetes nuevos a la base. Si no arranca en unos minutos, el barrido falló en el VPS.` },
+              texto: `Pedido hace ${minsTotal} min. El servidor guarda cada ruta al terminar de leerla (unos 3 a 4 minutos por ruta), así que los primeros paquetes tardan un poco en aparecer.` },
             corriendo: { bg: "#ecfdf5", borde: "#a7f3d0", color: "#065f46", icono: "🟢",
               titulo: `Flujo en curso · ${nuevos.toLocaleString("es-MX")} paquetes nuevos`,
-              texto: `Corriendo hace ${minsTotal} min${flujoMonitor.rutas ? ` sobre ${flujoMonitor.rutas} ruta(s)` : ""}. Última inserción hace ${minsSinCambio} min. Al terminar, presioná ↻ Refrescar.` },
+              texto: `Corriendo hace ${minsTotal} min${flujoMonitor.rutas ? ` sobre ${flujoMonitor.rutas} ruta(s)` : ""}. Última inserción hace ${minsSinCambio} min. Al terminar, presiona ↻ Refrescar.` },
             sin_señal: { bg: "#fef2f2", borde: "#fecaca", color: "#991b1b", icono: "❌",
               titulo: "El flujo no insertó nada",
-              texto: `Pasaron ${minsTotal} min desde el disparo sin una sola inserción. Causas frecuentes: sesión MELI vencida (extensión Don B Sync), o el navegador del VPS ocupado por otro barrido. Revisá los logs del VPS antes de reintentar — volver a disparar mientras algo corre empeora el choque.` },
+              texto: `Pasaron ${minsTotal} min desde el pedido sin una sola inserción. Lo más frecuente es que no haya sesión de MELI fresca: si es así, aparece el aviso rojo de arriba y el servidor reintenta solo cada hora.` },
             ok: { bg: "#f8fafc", borde: "#e2e8f0", color: "#334155", icono: "✅",
               titulo: `Flujo terminado · ${nuevos.toLocaleString("es-MX")} paquetes capturados`,
-              texto: `Sin inserciones nuevas en ${minsSinCambio} min: el barrido terminó. Presioná ↻ Refrescar para ver los % actualizados.` },
+              texto: `Sin inserciones nuevas en ${minsSinCambio} min: el barrido terminó. Presiona ↻ Refrescar para ver los % actualizados.` },
           }[flujoMonitor.estado];
           if (!cfg) return null;
           return (
