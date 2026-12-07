@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { sb, BIGGY_IMG } from "./shared";
+import PadronMeliAdmin from "./PadronMeli"; // movido desde Pagos (7-dic-2026)
 
 // ── Lectura completa por páginas (24-nov-2026) ──────────────────────────────
 // La base entrega como MÁXIMO 1.000 filas por consulta, aunque se pida más con
@@ -8772,7 +8773,7 @@ function ModuloCertificaciones() {
 
       {/* Pestañas de sección */}
       <div style={{ display: "flex", gap: 4, marginBottom: 18, borderBottom: "1px solid #e4e7ec" }}>
-        {[["certificaciones", "📋 Certificaciones"], ["altas", "➕ Vehículos y Personal"], ["flota", "🚚 Inventario de Flota"], ["sin_certificar", "🚨 Empresas del patio"], ["operando_sin_cert", "🛑 Operando sin certificar"], ["contratos", "📑 Gestionador de Contratos"], ["documentacion", "🗂 Documentación Terceros"], ["avisos", "🔔 Avisos"], ["mensajes", "💬 Mensajes"], ["tablero", "📊 Tablero de Control"]].map(([v, l]) => (
+        {[["certificaciones", "📋 Certificaciones"], ["altas", "➕ Vehículos y Personal"], ["flota", "🚚 Inventario de Flota"], ["padron_meli", "🪪 Padrón MELI"], ["sin_certificar", "🚨 Empresas del patio"], ["operando_sin_cert", "🛑 Operando sin certificar"], ["contratos", "📑 Gestionador de Contratos"], ["documentacion", "🗂 Documentación Terceros"], ["avisos", "🔔 Avisos"], ["mensajes", "💬 Mensajes"], ["tablero", "📊 Tablero de Control"]].map(([v, l]) => (
           <button key={v} onClick={() => { setSeccion(v); setSelected(null); }}
             style={{ padding: "10px 16px", border: "none", cursor: "pointer", fontSize: 13, fontFamily: "'Open Sans',sans-serif",
               background: "transparent", fontWeight: seccion === v ? 700 : 400,
@@ -8821,6 +8822,7 @@ function ModuloCertificaciones() {
 
       {seccion === "altas" && <AltaVehiculosPersonal onCreada={() => cargar(true)} />}
       {seccion === "flota" && <InventarioFlota />}
+      {seccion === "padron_meli" && <PadronMeliAdmin />}
       {seccion === "sin_certificar" && <EmpresasDelPatio onContador={setNSinCert} />}
       {seccion === "operando_sin_cert" && <OperandoSinCertificar />}
       {seccion === "contratos" && <GestionadorContratos />}
