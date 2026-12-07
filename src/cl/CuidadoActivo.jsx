@@ -927,7 +927,7 @@ function MantPlantillasWa({ quien }) {
   return (
     <div>
       <div style={{ background: cfg.wa_modo === "activo" ? C.verdeT : C.ambarT, color: cfg.wa_modo === "activo" ? C.verde : C.ambar, borderRadius: 8, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
-        WhatsApp en modo <b>{cfg.wa_modo || "prueba"}</b>{cfg.wa_modo !== "activo" ? ` — todo llega solo al número de prueba (+${cfg.wa_prueba || "sin número"})` : ""}. Recordatorio de tareas {cfg.wa_recordatorio_h || 4} h antes · documentos {cfg.wa_doc_dias || "30,15,7"} días antes · silencio de {cfg.correo_silencio_desde || "21:00"} a {cfg.correo_silencio_hasta || "07:00"}. Se cambian en Parámetros.
+        WhatsApp en modo <b>{cfg.wa_modo || "prueba"}</b>{cfg.wa_modo !== "activo" ? ` — todo llega solo al número de prueba (+${cfg.wa_prueba || "sin número"})` : ""}. Recordatorio de tareas {cfg.wa_recordatorio_h || 4} h antes · documentos {cfg.wa_doc_dias || "30,15,7"} días antes. Días, horario, feriados y encendido de todos los WhatsApp: en «📅 Cuándo salen y encendido».
       </div>
       <div style={{ fontSize: 12, color: C.tenue, marginBottom: 10 }}>Cada plantilla se crea en Meta (business.facebook.com › Plantillas de mensajes) con el nombre y el texto exactos. Cuando Meta la apruebe, marca «Aprobada»; sin eso no se envía. «Activa» enciende o apaga ese aviso.</div>
       {filas.filter((x) => x.codigo !== "prueba").map((x) => (
@@ -1073,6 +1073,109 @@ function MantTiposAud({ quien }) {
         </table>
       </div>
       <div style={{ fontSize: 12, color: C.tenue, marginTop: 8 }}>El plazo de la limpieza es el mismo día y el de la programada es la ventana del 1 al 5 (Parámetros › aud_vehiculo_dias). Cada cambio queda en el historial.</div>
+    </div>
+  );
+}
+
+// ═══ Un solo lugar para TODOS los WhatsApp de Chile (07-12-2026): encendido de cada fuente, días, horario y feriados ═══
+// Lo aplica wa-cl (VPS) al enviar la cola: fuera de los días/horario o en feriado, las plantillas esperan y salen al abrir el
+// siguiente horario. Siempre salen los críticos y las respuestas de una conversación (Biggy o Cuidado de Activo).
+const WA_DIAS = [["lun", "Lunes"], ["mar", "Martes"], ["mie", "Miércoles"], ["jue", "Jueves"], ["vie", "Viernes"], ["sab", "Sábado"], ["dom", "Domingo"]];
+const WA_FUENTES = [
+  ["wa_modo", "Avisos de Cuidado de Activo", "Tareas, recordatorios, mantenciones, citas, documentos por vencer y km no operativos.", ["apagado", "prueba", "activo"]],
+  ["gc_wa_modo", "Gestión Cliente", "Resumen semanal a supervisores y jefes, y casos por vencer.", ["apagado", "prueba", "activo"]],
+  ["ag_modo", "Biggy (responde el WhatsApp)", "El agente que contesta a quien escribe. Marcha blanca = solo los contactos marcados.", ["apagado", "prueba", "marcha_blanca", "activo"]],
+];
+const WA_MODO_TXT = { apagado: "Apagado", prueba: "Prueba", marcha_blanca: "Marcha blanca", activo: "Activo" };
+function MantWaHorario({ quien }) {
+  const claves = ["wa_modo", "gc_wa_modo", "ag_modo", "wa_prueba", "gc_wa_prueba", "wa_dias", "wa_hora_desde", "wa_hora_hasta", "wa_pausa_feriados"];
+  const [cfg, setCfg] = useState(null);
+  const [fer, setFer] = useState([]);
+  const [espera, setEspera] = useState(null);
+  const [msg, setMsg] = useState("");
+  const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" });
+  const cargar = () => {
+    api(`ca_config_cl?clave=in.(${claves.join(",")})&select=clave,valor`).then((r) => setCfg(Object.fromEntries((r || []).map((x) => [x.clave, x.valor])))).catch(() => setCfg({}));
+    api(`feriados_cl?fecha=gte.${hoy}&select=fecha,nombre&order=fecha&limit=6`).then((r) => setFer(r || [])).catch(() => setFer([]));
+    api("ca_wa_cola_cl?estado=eq.pendiente&select=id&limit=1000").then((r) => setEspera((r || []).length)).catch(() => setEspera(null));
+  };
+  useEffect(() => { cargar(); }, []);
+  const guardar = async (clave, valor) => {
+    setMsg("");
+    try { await rpc("fn_ca_mantenedor_guardar", { p_tabla: "ca_config_cl", p_clave: clave, p_campo: "valor", p_valor: String(valor), p_por: quien }); setMsg("Guardado. Rige desde el próximo envío (menos de 1 minuto)."); cargar(); }
+    catch (e) { setMsg(e.message); }
+  };
+  if (cfg === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
+  const dias = String(cfg.wa_dias || "lun,mar,mie,jue,vie,sab,dom").toLowerCase().split(/[\s,;]+/).map((x) => x.normalize("NFD").replace(/[̀-ͯ]/g, "").slice(0, 3));
+  const desde = cfg.wa_hora_desde || "08:00", hasta = cfg.wa_hora_hasta || "21:00";
+  const pausaFer = (cfg.wa_pausa_feriados || "si") === "si";
+  // Estado de ahora (mismo cálculo que wa-cl)
+  const ahora = new Date();
+  const horaAhora = ahora.toLocaleTimeString("en-GB", { timeZone: "America/Santiago", hour12: false }).slice(0, 5);
+  const diaAhora = ["dom", "lun", "mar", "mie", "jue", "vie", "sab"][new Date(ahora.toLocaleString("en-US", { timeZone: "America/Santiago" })).getDay()];
+  const ferHoy = fer.find((f) => f.fecha === hoy);
+  const motivo = !dias.includes(diaAhora) ? "hoy no es día de envío" : (pausaFer && ferHoy) ? `hoy es feriado (${ferHoy.nombre})` : (horaAhora < desde || horaAhora >= hasta) ? `fuera del horario (${desde} a ${hasta})` : "";
+  const tarjeta = { background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: 14, marginBottom: 12 };
+  const tit = { fontWeight: 700, color: C.navy, marginBottom: 8 };
+  return (
+    <div>
+      <div style={{ background: motivo ? C.ambarT : C.verdeT, color: motivo ? C.ambar : C.verde, borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 12 }}>
+        {motivo ? <>Ahora <b>en pausa</b>: {motivo}. Los WhatsApp con plantilla esperan y salen al abrir el siguiente horario.</> : <>Ahora <b>se están enviando</b> los WhatsApp.</>}
+        {espera !== null && <> En cola: <b>{espera}</b>.</>} Los críticos y las respuestas de una conversación salen siempre.
+      </div>
+      {msg && <div style={{ fontSize: 12.5, marginBottom: 10, color: msg.startsWith("Guardado") ? C.verde : C.rojo }}>{msg}</div>}
+
+      <div style={tarjeta}>
+        <div style={tit}>Encendido de cada WhatsApp</div>
+        <div style={{ fontSize: 12, color: C.tenue, marginBottom: 10 }}>Apagado = no sale nada · Prueba = llega solo al número de prueba · Activo = llega a las personas reales. Pasar a «Activo» se coordina con Camilo.</div>
+        {WA_FUENTES.map(([k, nom, txt, ops]) => (
+          <div key={k} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderTop: `1px solid ${C.borde}` }}>
+            <div style={{ minWidth: 220, flex: 1 }}><div style={{ fontWeight: 600, fontSize: 13 }}>{nom}</div><div style={{ fontSize: 12, color: C.tenue }}>{txt}</div></div>
+            <select style={inp} value={cfg[k] || "prueba"} onChange={(e) => (e.target.value !== "activo" || window.confirm(`¿Pasar «${nom}» a Activo? Empezará a llegar a personas reales.`)) && guardar(k, e.target.value)}>
+              {ops.map((o) => <option key={o} value={o}>{WA_MODO_TXT[o]}</option>)}
+            </select>
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", paddingTop: 8, borderTop: `1px solid ${C.borde}` }}>
+          <span style={{ fontSize: 12.5 }}>Números de prueba (569…, separados por coma):</span>
+          <input style={{ ...inp, minWidth: 220 }} defaultValue={cfg.wa_prueba || ""} onBlur={(e) => e.target.value !== (cfg.wa_prueba || "") && guardar("wa_prueba", e.target.value.trim())} />
+          {cfg.gc_wa_prueba !== undefined && <><span style={{ fontSize: 12.5 }}>Prueba Gestión Cliente:</span>
+            <input style={{ ...inp, minWidth: 160 }} defaultValue={cfg.gc_wa_prueba || ""} onBlur={(e) => e.target.value !== (cfg.gc_wa_prueba || "") && guardar("gc_wa_prueba", e.target.value.trim())} /></>}
+        </div>
+      </div>
+
+      <div style={tarjeta}>
+        <div style={tit}>Días de envío</div>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          {WA_DIAS.map(([k, n]) => (
+            <label key={k} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
+              <input type="checkbox" checked={dias.includes(k)} onChange={(e) => {
+                const nuevo = WA_DIAS.map(([d]) => d).filter((d) => (d === k ? e.target.checked : dias.includes(d)));
+                if (!nuevo.length) { setMsg("Debe quedar al menos un día. Para no enviar nada, apaga cada WhatsApp arriba."); return; }
+                guardar("wa_dias", nuevo.join(","));
+              }} />{n}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div style={tarjeta}>
+        <div style={tit}>Horario (hora de Chile)</div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", fontSize: 13 }}>
+          Desde <input type="time" style={inp} defaultValue={desde} onBlur={(e) => e.target.value && e.target.value !== desde && guardar("wa_hora_desde", e.target.value)} />
+          hasta <input type="time" style={inp} defaultValue={hasta} onBlur={(e) => e.target.value && e.target.value !== hasta && guardar("wa_hora_hasta", e.target.value)} />
+        </div>
+      </div>
+
+      <div style={tarjeta}>
+        <div style={tit}>Feriados</div>
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, marginBottom: 8 }}>
+          <input type="checkbox" checked={pausaFer} onChange={(e) => guardar("wa_pausa_feriados", e.target.checked ? "si" : "no")} />
+          No enviar WhatsApp en feriados (esperan al siguiente día de envío)
+        </label>
+        <div style={{ fontSize: 12, color: C.tenue, marginBottom: 6 }}>Usa la lista de Mantenedor › Cuidado de Activo › Auditorías › «Feriados» (la misma de las auditorías). Próximos:</div>
+        {fer.length ? fer.map((f) => <div key={f.fecha} style={{ fontSize: 12.5 }}>{fd(f.fecha)} · {f.nombre}</div>) : <div style={{ fontSize: 12.5, color: C.tenue }}>No hay feriados cargados desde hoy.</div>}
+      </div>
     </div>
   );
 }
@@ -5934,7 +6037,7 @@ export const CA_MANTENEDORES = [
   ["talleres", "Talleres", "Mantenciones"], ["pautas", "Pautas por modelo", "Mantenciones"], ["vidamod", "Vida útil por modelo", "Mantenciones"],
   ["aud_form", "Formularios de auditoría", "Auditorías"], ["aud_tipos", "Tipos de auditoría", "Auditorías"], ["feriados", "Feriados", "Auditorías"],
   ["fleetup", "Alertas de cámara (español)", "GPS y bitácora"], ["bit_ind", "Indicadores de la bitácora", "GPS y bitácora"],
-  ["wa_contactos", "Contactos", "WhatsApp"], ["wa_plantillas", "Plantillas", "WhatsApp"], ["wa_envios", "Envíos", "WhatsApp"],
+  ["wa_horario", "📅 Cuándo salen y encendido (todos los WhatsApp)", "WhatsApp"], ["wa_contactos", "Contactos", "WhatsApp"], ["wa_plantillas", "Plantillas", "WhatsApp"], ["wa_envios", "Envíos", "WhatsApp"],
   ["ag_config", "Agente: configuración y personalidad", "WhatsApp"], ["ag_docs", "Agente: documentos", "WhatsApp"], ["ag_consultas", "Agente: consultas por persona", "WhatsApp"],
   ["ag_faq", "Agente: respuestas tipo", "WhatsApp"], ["ag_aseguradoras", "Agente: aseguradoras (grúas)", "WhatsApp"],
 ];
@@ -5961,6 +6064,7 @@ function MantenedorCA({ vista, quien, rol }) {
     case "feriados": return <MantFeriados quien={quien} />;
     case "fleetup": return <MantFleetupTipos quien={quien} />;
     case "bit_ind": return <MantBitacoraInd quien={quien} />;
+    case "wa_horario": return <MantWaHorario quien={quien} />;
     case "wa_contactos": return <MantContactosWa quien={quien} />;
     case "wa_plantillas": return <MantPlantillasWa quien={quien} />;
     case "wa_envios": return <EnviosWa />;
