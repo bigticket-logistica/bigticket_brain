@@ -59,3 +59,9 @@ export const listarAusencias = (mes) => {
   return rpc("control_ausencias", { p_desde: desde, p_hasta: hasta });
 };
 export const pendientesActividades = () => rpc("control_pendientes");
+
+// Informes de cierre (parte 6). tipo: "diario" | "mensual".
+// La vista previa no guarda ni envía; la prueba va siempre al destinatario de prueba que fija la base.
+export const informeVistaPrevia = (tipo) => rpc("control_informe_vista_previa", { p_tipo: tipo });
+export const informeEnviarPrueba = (tipo) => rpc("control_informe_enviar_prueba", { p_tipo: tipo });
+export const informesEnviados = () => rpc("control_informes_enviados");

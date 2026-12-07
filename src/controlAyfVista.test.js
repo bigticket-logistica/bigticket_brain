@@ -2,6 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { porcentaje, claseSemaforo, textoEstado, diaCorto, lineaQuedoEn } from "./controlAyfVista.js";
 
+import { textoTipoInforme, textoEstadoEnvio, extraerVistaPrevia } from "./controlAyfVista.js";
+
+test("etiquetas de informes", () => {
+  assert.equal(textoTipoInforme("prueba_diario"), "Prueba diaria");
+  assert.equal(textoTipoInforme("x"), "—");
+  assert.equal(textoEstadoEnvio("fallido"), "Fallido");
+  assert.equal(textoEstadoEnvio(null), "—");
+});
+
+test("extraer vista previa", () => {
+  assert.deepEqual(extraerVistaPrevia("<p>a</p>"), { asunto: "", html: "<p>a</p>" });
+  assert.deepEqual(extraerVistaPrevia([{ asunto: "A", html: "<b/>" }]), { asunto: "A", html: "<b/>" });
+  assert.deepEqual(extraerVistaPrevia(null), { asunto: "", html: "" });
+});
+
 test("porcentaje", () => {
   assert.equal(porcentaje(0.856), "86%");
   assert.equal(porcentaje(null), "—");

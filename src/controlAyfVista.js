@@ -119,6 +119,27 @@ export function diasDelMes(mes, hoy, diasConDatos) {
   return [...set].sort().reverse();
 }
 
+// Etiquetas de la pestaña Informes.
+const TIPOS_INFORME = {
+  diario: "Cierre diario", mensual: "Cierre mensual",
+  prueba_diario: "Prueba diaria", prueba_mensual: "Prueba mensual",
+};
+export function textoTipoInforme(t) {
+  return TIPOS_INFORME[t] || "—";
+}
+const ESTADOS_ENVIO = { pendiente: "Pendiente", enviado: "Enviado", fallido: "Fallido" };
+export function textoEstadoEnvio(e) {
+  return ESTADOS_ENVIO[e] || "—";
+}
+
+// La base puede devolver el HTML como texto, como objeto {asunto, html} o como lista de un objeto.
+export function extraerVistaPrevia(r) {
+  const x = Array.isArray(r) ? r[0] : r;
+  if (typeof x === "string") return { asunto: "", html: x };
+  if (x && typeof x === "object") return { asunto: String(x.asunto || ""), html: String(x.html || x.cuerpo_html || "") };
+  return { asunto: "", html: "" };
+}
+
 // Línea «Quedó en…» igual que la maqueta.
 export function lineaQuedoEn(x) {
   if (!x || !x.estado) return "";
