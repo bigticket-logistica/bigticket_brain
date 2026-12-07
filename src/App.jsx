@@ -158,7 +158,7 @@ const MODULOS_LABELS = {
   control_ayf: "Control AyF",
 };
 // Control de AyF: solo decide si aparece la pestaña; el acceso real lo restringe la base (ayf.acceso_control).
-const CONTROL_AYF_EMAILS = ["alejandra.degollada@bigticket.cl", "esteban.dussaut@bigticket.cl", "eduardo.stine.torre@bigticket.cl"];
+const CONTROL_AYF_EMAILS = ["alejandra.degollada@bigticket.cl", "esteban.dussaut@bigticket.cl", "eduardo.stine@bigticket.cl"];
 const esControlAyF = (u) => !!u?.email && CONTROL_AYF_EMAILS.includes(String(u.email).toLowerCase());
 const USUARIOS = {
   // Opcional por usuario: paises: ["Chile"] o ["México"] para restringir qué operación ve.
