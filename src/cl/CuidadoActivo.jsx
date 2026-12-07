@@ -4980,7 +4980,7 @@ function CombustibleMes({ mes, quien }) {
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
         <button style={btn()} disabled={!marcados.length} onClick={enviar}>Enviar a cobro ({marcados.length})</button>
         <button style={btn("sec")} disabled={!sobre.length} onClick={exportar}>Hoja COMBUSTIBLE (Excel)</button>
-        <span style={{ fontSize: 12, color: C.tenue }}>Km cubiertos = ruta + traslado domicilio–site (ida y vuelta por día con ruta) + km adicionales. Rendimiento, tope y motivos en Mantenedor › Cuidado de Activo › Combustible. Pincha la patente para registrar km adicionales.</span>
+        <span style={{ fontSize: 12, color: C.tenue }}>Km cubiertos = ruta + traslado (ida domicilio–site y vuelta a casa desde la última parada, o desde el site si la ruta tuvo devoluciones) + km adicionales. Rendimiento, tope y motivos en Mantenedor › Cuidado de Activo › Combustible. Pincha la patente para registrar km adicionales.</span>
       </div>
       <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1500 }}>
@@ -5003,7 +5003,7 @@ function CombustibleMes({ mes, quien }) {
                   <td style={{ ...celda, fontWeight: 700 }}>{pesos(x.gasto)}</td>
                   <td style={celda} title={x.precio_fuente === "flota" ? "Sin cargas propias: promedio de la flota" : "Gasto ÷ litros de la patente"}>{pesos(x.precio_promedio)}{x.precio_fuente === "flota" ? " *" : ""}</td>
                   <td style={celda}>{x.dias_ruta}</td><td style={celda}>{n0(x.km_ruta)}</td>
-                  <td style={celda} title={x.km_dom !== null ? `${x.km_dom} km ida × 2 × ${x.dias_ruta} días` : "Sin km domicilio–site"}>{n0(x.km_traslado)}</td>
+                  <td style={celda} title={x.km_dom !== null ? `Ida ${x.km_dom} km por día + vuelta desde la última parada (o desde el site si hubo devoluciones) · ${x.dias_ruta} días con ruta` : "Sin km domicilio–site"}>{n0(x.km_traslado)}</td>
                   <td style={celda}>{x.km_adic ? n0(x.km_adic) : "—"}</td>
                   <td style={{ ...celda, fontWeight: 700 }}>{n0(x.km_cubiertos)}</td><td style={celda}>{n0(x.km_geotab)}</td>
                   <td style={{ ...celda, color: Number(x.km_fuera) > 0 ? C.ambar : C.tenue, fontWeight: Number(x.km_fuera) > 0 ? 700 : 400 }}>{Number(x.km_fuera) > 0 ? n0(x.km_fuera) : "—"}{x.ruta_ficticia && <div style={{ color: C.rojo, fontSize: 11 }}>ruta &gt; GPS</div>}</td>
@@ -5192,7 +5192,7 @@ function KmNoOperativos({ mes, quien }) {
   return (
     <div>
       <div style={{ background: C.ambarT, border: `1px solid ${C.ambar}`, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
-        Cada día con km por sobre los operativos (ruta de Logistic + traslado domicilio–site ida y vuelta + adicionales autorizados) queda <b>pendiente</b>: el supervisor lo justifica en su bitácora o lo confirma; a las 48 h se confirma solo. El costo = combustible (rendimiento con 2 % de degradación por año, precio Copec del mes) + $50 por km de mantención. <b>Diciembre es marcha blanca:</b> se informa sin descuento. Los correos al transportista y al supervisor salen desde cuidadoactivos@bigticket.cl.
+        Cada día con km por sobre los operativos (ruta de Logistic + traslado: ida domicilio–site y vuelta desde la última parada o desde el site si hubo devoluciones + adicionales autorizados) queda <b>pendiente</b>: el supervisor lo justifica en su bitácora o lo confirma; a las 48 h se confirma solo. El costo = combustible (rendimiento con 2 % de degradación por año, precio Copec del mes) + $50 por km de mantención. <b>Diciembre es marcha blanca:</b> se informa sin descuento. Los correos al transportista y al supervisor salen desde cuidadoactivos@bigticket.cl.
       </div>
       {msg && <div style={{ fontWeight: 700, color: msg.startsWith("✓") ? C.verde : C.rojo, marginBottom: 8 }}>{msg}</div>}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
