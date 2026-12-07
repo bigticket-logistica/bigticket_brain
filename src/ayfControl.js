@@ -1,0 +1,61 @@
+// Cliente propio del Brain hacia México (esquema ayf) para la vista de Control de AyF.
+// Sesión aparte (storageKey propia), sin cabecera x-usuario. SOLO lectura por rpc:
+// no se usa .from() ni se expone validar, desbloquear, cerrar ni guardar.
+import { createClient } from "@supabase/supabase-js";
+import { SUPABASE_URL, SUPABASE_KEY } from "./shared";
+import { rangoMes } from "./controlAyfVista";
+
+export const clienteControl = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { storageKey: "btf-ayf-control-auth", persistSession: true, autoRefreshToken: true },
+  db: { schema: "ayf" },
+});
+
+async function rpc(nombre, params) {
+  const { data, error } = await clienteControl.rpc(nombre, params || {});
+  if (error) throw new Error(error.message || String(error));
+  return data;
+}
+
+// Puerta de acceso: ayf.acceso_control() responde sí o no.
+export async function accesoControl() {
+  const r = await rpc("acceso_control");
+  return r === true || (Array.isArray(r) && r[0] === true);
+}
+
+export async function sesionControl() {
+  const { data } = await clienteControl.auth.getSession();
+  return data?.session || null;
+}
+
+export async function salirControl() {
+  await clienteControl.auth.signOut();
+}
+
+export async function entrarControl(correo, clave) {
+  const { error } = await clienteControl.auth.signInWithPassword({ email: String(correo || "").trim(), password: clave });
+  if (error) throw new Error(error.message || "No se pudo iniciar sesión.");
+  let ok = false;
+  try { ok = await accesoControl(); } catch (e) { await salirControl(); throw e; }
+  if (!ok) {
+    await salirControl();
+    throw new Error("Esta cuenta no tiene acceso a Control de AyF.");
+  }
+  return true;
+}
+
+// Lecturas: solo las funciones control_*, que verifican acceso_control() dentro de la base.
+// "mes" llega como "AAAA-MM".
+const partes = (mes) => {
+  const [a, m] = String(mes).split("-").map(Number);
+  return { p_anio: a, p_mes: m };
+};
+export const resumenMes = (mes) => rpc("control_resumen_mes", partes(mes));
+export const resumenIndicadores = (mes) => rpc("control_indicadores", partes(mes));
+export const resumenVolumen = (mes) => rpc("control_volumen", partes(mes));
+export const resumenExcepciones = (mes) => rpc("control_excepciones", partes(mes));
+export const listarPersonas = () => rpc("control_personas");
+export const listarAusencias = (mes) => {
+  const { desde, hasta } = rangoMes(mes);
+  return rpc("control_ausencias", { p_desde: desde, p_hasta: hasta });
+};
+export const pendientesActividades = () => rpc("control_pendientes");
