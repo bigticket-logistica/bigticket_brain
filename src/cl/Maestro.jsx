@@ -2151,7 +2151,7 @@ function ModuloMaestroCL({ usuario } = {}) {
   // Cliente del maestro: MELI (todas las pestañas de siempre) o CANON (DispatchTrack)
   const CLIENTES = [
     { id: "meli",  label: "MELI",  sub: "Jornada consolidada desde MELI · reemplaza la carga manual del Excel · Solo operación MELI (ML_* · SRM1–SRM4)" },
-    { id: "canon", label: "CANON", sub: "Canon · DispatchTrack · una línea por guía · reemplaza el maestro manual de los supervisores (C_RM · C_VIÑA)" },
+    { id: "canon", label: "OPERADOR LOGÍSTICO", sub: "Operador logístico · DispatchTrack (Canon, Hypnos y otros clientes) · una línea por guía · reemplaza el maestro manual de los supervisores" },
   ];
   const elegirCliente = (c) => { setCliente(c); setTab(c === "canon" ? "canon" : "jornada"); };
 
