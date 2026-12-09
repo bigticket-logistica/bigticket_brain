@@ -22,6 +22,9 @@ const CSS = `
 .cay h2,.cay h3{font-family:'Poppins',sans-serif;color:${NAVY}}
 .cay-card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:16px;margin-bottom:16px}
 .cay-top{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.cay-mes{display:inline-flex!important;align-items:center;gap:8px;margin:0!important;font-weight:600;color:${NAVY}}
+.cay-mes input{margin:0!important;height:38px;box-sizing:border-box}
+.cay-top .cay-btn{height:38px}
 .cay input{font:inherit;padding:8px 10px;border:1px solid #ccd2d9;border-radius:8px}
 .cay-btn{background:${NAVY};color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
 .cay-btn.sec{background:#fff;color:${NAVY};border:1px solid ${NAVY}}
@@ -482,13 +485,13 @@ export default function ControlAyF({ usuario }) {
     <div className="pg cay">
       <style>{CSS}</style>
       <div className="sec-title">Control de AyF</div>
-      <div className="sec-sub">Vista de solo lectura de la Bitácora de Administración y Finanzas. Para validar registros, usa la Bitácora.</div>
+      <div className="sec-sub">Vista de la Bitácora de Administración y Finanzas, correos de cierre y accesos. Para validar registros, usa la Bitácora.</div>
       {sesion === undefined && <p className="cay-vacio">Comprobando sesión…</p>}
       {sesion === false && <Ingreso correoInicial={usuario?.email} onListo={() => setSesion(true)} />}
       {sesion === true && (
         <>
           <div className="cay-top">
-            <label>Mes <input type="month" value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
+            <label className="cay-mes">Mes <input type="month" value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} /></label>
             <button className="cay-btn sec" onClick={cargar} disabled={cargando}>Actualizar</button>
             <button className="cay-btn sec" onClick={salir}>Cerrar sesión de Control</button>
           </div>
