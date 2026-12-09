@@ -56,6 +56,7 @@ export const CC_MANTENEDORES = [
   ["plazos", "⏱️ Plazos y SLA"],
   ["clientes", "🏬 Clientes del portal B2B y B2C"],
   ["practicas", "🎓 Buenas prácticas del Biggy"],
+  ["motivos", "🔒 Motivos de cierre de PNR vencidos"],
   ["cambios", "🕘 Historial de cambios"],
 ];
 
@@ -66,6 +67,7 @@ export default function CuidadoClienteMant({ sub, quien }) {
       {sub === "plazos" && <Plazos quien={quien} />}
       {sub === "clientes" && <ClientesPortal quien={quien} />}
       {sub === "practicas" && <BuenasPracticas quien={quien} />}
+      {sub === "motivos" && <MotivosCierre quien={quien} />}
       {sub === "cambios" && <Cambios />}
     </div>
   );
@@ -368,8 +370,53 @@ function BuenasPracticas({ quien }) {
   );
 }
 
+// ── Motivos de cierre de PNR vencidos ──────────────────────────────────────
+// Lista que ve el supervisor en la bitácora para cerrar una tarea PNR vencida
+// (postventa_config_cl.pnr_motivos_cierre, un motivo por línea). "Otro" siempre
+// está al final y pide escribir el motivo.
+function MotivosCierre({ quien }) {
+  const [texto, setTexto] = useState(null);
+  const [antes, setAntes] = useState("");
+  const [msg, setMsg] = useState("");
+  const cargar = async () => {
+    const x = await suave("postventa_config_cl?clave=eq.pnr_motivos_cierre&select=valor", []);
+    const v = (x[0] && x[0].valor) || "";
+    setTexto(v); setAntes(v);
+  };
+  useEffect(() => { cargar(); }, []);
+  if (texto === null) return <div className="mt-card mt-sub">Cargando…</div>;
+  const lineas = texto.split("\n").map((l) => l.trim()).filter(Boolean);
+  const guardar = async () => {
+    setMsg("");
+    if (!lineas.length) { setMsg("Deja al menos un motivo."); return; }
+    try {
+      const valor = lineas.join("\n");
+      await api("postventa_config_cl?on_conflict=clave", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify([{ clave: "pnr_motivos_cierre", valor, actualizado_por: quien, actualizado_en: new Date().toISOString() }]) });
+      await registrar("motivos_cierre", `Motivos: ${antes.split("\n").filter(Boolean).join(" | ") || "—"} → ${lineas.join(" | ")}`, quien);
+      setMsg("✓ Guardado: la bitácora muestra esta lista desde ahora."); await cargar();
+    } catch (e) { setMsg("No se pudo guardar: " + e.message); }
+  };
+  return (
+    <div className="mt-card">
+      <div className="mt-tit">🔒 Motivos de cierre de PNR vencidos</div>
+      <div className="mt-sub">
+        Cuando una tarea PNR vence, no se borra sola: el supervisor la cierra en su bitácora eligiendo uno de estos motivos, y el cierre
+        queda en el historial del PNR. Escribe un motivo por línea. «Otro (escribir)» se agrega siempre al final y le pide al supervisor que lo explique.
+      </div>
+      <textarea className="mt-in" rows={8} style={{ width: "100%", maxWidth: 640, boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" }}
+        value={texto} onChange={(e) => setTexto(e.target.value)} />
+      <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8 }}>
+        <button className="mt-btn pri" disabled={texto === antes} onClick={guardar}>Guardar motivos</button>
+        <span className="mt-sub">{lineas.length} motivos + «Otro (escribir)»</span>
+        {msg && <span className="mt-msg" style={{ color: msg.startsWith("✓") ? VERDE : ROJO, fontWeight: 600 }}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 // ── Historial de cambios ───────────────────────────────────────────────────
-const NOMBRE_MANT = { plazos: "Plazos y SLA", clientes_portal: "Clientes del portal", buenas_practicas: "Buenas prácticas", automatizaciones: "Automatizaciones" };
+const NOMBRE_MANT = { motivos_cierre: "Motivos de cierre PNR", plazos: "Plazos y SLA", clientes_portal: "Clientes del portal", buenas_practicas: "Buenas prácticas", automatizaciones: "Automatizaciones" };
 function Cambios() {
   const [filas, setFilas] = useState(null);
   useEffect(() => { suave("cc_cambios_cl?select=*&order=id.desc&limit=300", null).then(setFilas); }, []);

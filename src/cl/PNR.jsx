@@ -16,6 +16,7 @@ import { useState, useEffect, useMemo, useCallback, Fragment } from "react";
 import ModuloCanonCL from "./Canon";
 import BandejaPostventa from "./Bandeja";
 import EvaluacionBiggy from "./Evaluacion";
+import CasillaPnr from "./CasillaPnr";
 
 // Quiénes ven "Biggy vs ejecutiva" (evaluación del Biggy). Para sumar a alguien,
 // agrega su correo del Brain a esta lista.
@@ -779,7 +780,11 @@ function InformeEnviados({ casos, correos }) {
 // ── Pantalla ───────────────────────────────────────────────────────────────
 
 export default function ModuloPnrCL({ usuario }) {
-  const [vista, setVista] = useState("bandeja");
+  // Cuidado al Cliente (09-12-2026): abre en la Casilla PNR. Las vistas anteriores
+  // (lista PNR, correos enviados, bandeja, Canon, Biggy vs ejecutiva) siguen a mano
+  // hasta que la Casilla postventa las reemplace (paso 3).
+  const [vista, setVista] = useState("casilla_pnr");
+  const casilla = ["casilla_pnr", "casos", "enviados"].includes(vista) ? "pnr" : vista === "casilla_ol" ? "ol" : "postventa";
   const puedeEvaluar = PUEDEN_EVALUAR.includes(String((usuario && usuario.email) || "").toLowerCase().trim());
   const [slaPnr, setSlaPnr] = useState(72);
   SLA_H = slaPnr;
@@ -937,11 +942,30 @@ export default function ModuloPnrCL({ usuario }) {
     <div style={{ padding: "14px 24px 24px", background: C.grisTenue, minHeight: "100%",
       fontFamily: "'Open Sans', system-ui, -apple-system, sans-serif" }}>
 
-      {/* Cabecera */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
-        <span style={{ fontSize: 18, fontWeight: 800, color: C.navy, letterSpacing: -.3 }}>Posventa</span>
-        {[["bandeja", "Bandeja"], ["casos", "PNR MELI"], ["canon", "Canon"], ["enviados", "Correos enviados"],
-          ...(puedeEvaluar ? [["evaluacion", "Biggy vs ejecutiva"]] : [])].map(([k, et]) => (
+      {/* Cabecera: las tres casillas de Cuidado al Cliente */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+        <span style={{ fontSize: 18, fontWeight: 800, color: C.navy, letterSpacing: -.3, marginRight: 4 }}>Cuidado al Cliente</span>
+        {[["pnr", "casilla_pnr", "Casilla PNR", "Mercado Libre · llega desde Logistic"],
+          ["postventa", "bandeja", "Casilla postventa", "Todo lo que llega a postventa@bigticket.cl"],
+          ["ol", "casilla_ol", "Casilla operador logístico", "Portal B2B y B2C · con el equipo de Luisa"]].map(([k, v, t, d]) => (
+          <button key={k} onClick={() => setVista(v)}
+            style={{ textAlign: "left", borderRadius: 10, padding: "7px 14px", cursor: "pointer", fontFamily: "inherit",
+              border: `1px solid ${C.navy}`, background: casilla === k ? C.navy : "#fff", color: casilla === k ? "#fff" : C.navy }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{t}</div>
+            <div style={{ fontSize: 10.5, opacity: .85 }}>{d}</div>
+          </button>
+        ))}
+        <span style={{ marginLeft: "auto" }}>
+          <button onClick={cargar} style={{ fontSize: 12.5, padding: "6px 12px", borderRadius: 8, cursor: "pointer",
+            border: `1px solid ${C.navy}`, background: "#fff", color: C.navy, fontWeight: 700, fontFamily: "inherit" }}>Actualizar</button>
+        </span>
+      </div>
+      {casilla !== "ol" && vista !== "casilla_pnr" && (
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+        <span style={{ fontSize: 11.5, color: C.suave }}>{casilla === "pnr" ? "Vistas anteriores de PNR:" : "Vistas actuales de postventa (se reemplazan en el paso 3):"}</span>
+        {(casilla === "pnr"
+          ? [["casilla_pnr", "← Volver a la Casilla PNR"], ["casos", "Lista PNR"], ["enviados", "Correos enviados"]]
+          : [["bandeja", "Bandeja"], ["canon", "Canon"], ...(puedeEvaluar ? [["evaluacion", "Biggy vs ejecutiva"]] : [])]).map(([k, et]) => (
           <button key={k} onClick={() => setVista(k)}
             style={{ fontSize: 12, fontWeight: 700, borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontFamily: "inherit",
               border: `1px solid ${C.navy}`, background: vista === k ? C.navy : "#fff", color: vista === k ? "#fff" : C.navy }}>
@@ -955,12 +979,18 @@ export default function ModuloPnrCL({ usuario }) {
             style={{ fontSize: 12.5, padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.borde}`, fontFamily: "inherit" }}>
             {periodos.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>}
-          <button onClick={cargar} style={{ fontSize: 12.5, padding: "6px 12px", borderRadius: 8, cursor: "pointer",
-            border: `1px solid ${C.navy}`, background: "#fff", color: C.navy, fontWeight: 700, fontFamily: "inherit" }}>
-            Actualizar
-          </button>
         </span>
       </div>
+      )}
+
+      {vista === "casilla_pnr" && <CasillaPnr onVistaAnterior={() => setVista("casos")} />}
+
+      {vista === "casilla_ol" && (
+        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 14, padding: "18px 20px", color: C.suave, fontSize: 13 }}>
+          <div style={{ fontSize: 20, fontWeight: 800, color: C.navy, marginBottom: 4 }}>Casilla operador logístico</div>
+          Las solicitudes que los clientes B2B y B2C crean en su portal llegarán aquí y su respuesta volverá al portal. Se construye en el paso 5,
+          junto con el equipo de Luisa. Los clientes del portal y su CECO ya se configuran en Mantenedor › Cuidado al Cliente.
+        </div>)}
 
       {error && (
         <div style={{ background: C.ladrilloTenue, border: `1px solid ${C.ladrillo}55`, color: C.ladrillo,
