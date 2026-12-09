@@ -142,7 +142,7 @@ const MODULOS_LABELS = {
   mantenciones_cl: "Cuidado de Activo",
   maestro_cl: "Maestro Operaciones",
   gps_seguros_cl: "GPS y Seguros",
-  pnr_cl: "Posventa",
+  pnr_cl: "Cuidado al Cliente",
   aceptacion_cl: "Aceptación de Rutas",
   indicadores_cl: "Indicadores Operacionales",
   mantenedor_cl: "Mantenedor",
