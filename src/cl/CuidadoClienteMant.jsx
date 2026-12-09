@@ -52,6 +52,7 @@ export async function editoresCC() {
 }
 
 export const CC_MANTENEDORES = [
+  ["automatizaciones", "⚙️ Automatizaciones de la casilla postventa"],
   ["responsables", "👤 Responsables por CECO"],
   ["plazos", "⏱️ Plazos y SLA"],
   ["clientes", "🏬 Clientes del portal B2B y B2C"],
@@ -63,6 +64,7 @@ export const CC_MANTENEDORES = [
 export default function CuidadoClienteMant({ sub, quien }) {
   return (
     <div>
+      {sub === "automatizaciones" && <Automatizaciones quien={quien} />}
       {sub === "responsables" && <Responsables />}
       {sub === "plazos" && <Plazos quien={quien} />}
       {sub === "clientes" && <ClientesPortal quien={quien} />}
@@ -410,6 +412,175 @@ function MotivosCierre({ quien }) {
         <button className="mt-btn pri" disabled={texto === antes} onClick={guardar}>Guardar motivos</button>
         <span className="mt-sub">{lineas.length} motivos + «Otro (escribir)»</span>
         {msg && <span className="mt-msg" style={{ color: msg.startsWith("✓") ? VERDE : ROJO, fontWeight: 600 }}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
+// ── Automatizaciones de la Casilla postventa ───────────────────────────────
+// Reglas que asignan solo cada correo que llega a postventa@ (cc_reglas_cl).
+// Se evalúan en orden y gana la primera que calza; lo que no calza queda en
+// "Por asignar". canon-cl.cjs usa exactamente la misma comparación (calzaRegla):
+// sin mayúsculas ni tildes, y "contiene", "termina en" o "empieza con".
+const CAMPOS = [["asunto", "Asunto"], ["remitente", "Remitente"], ["cuerpo", "Cuerpo del correo"]];
+const OPERADORES = [["contiene", "contiene"], ["termina_en", "termina en"], ["empieza_con", "empieza con"]];
+const normTxt = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function calzaRegla(r, m) {
+  const valor = normTxt(r.campo === "remitente" ? m.de_correo : r.campo === "cuerpo" ? m.cuerpo : m.asunto);
+  const t = normTxt(r.texto);
+  if (!t) return false;
+  if (r.operador === "termina_en") return valor.endsWith(t);
+  if (r.operador === "empieza_con") return valor.startsWith(t);
+  return valor.includes(t);
+}
+const describeAsignacion = (r) => r.asignacion === "ceco" ? `CECO fijo ${r.ceco || "—"}`
+  : `Busca la orden en DispatchTrack: comuna de RM va a ${r.ceco_rm || "—"}, comuna de la V región va a ${r.ceco_v || "—"}`;
+const REGLA_VACIA = { campo: "remitente", operador: "termina_en", texto: "", cliente: "", asignacion: "dt_comuna", ceco: "", ceco_rm: "", ceco_v: "", activa: true };
+
+function Automatizaciones({ quien }) {
+  const [reglas, setReglas] = useState(null);
+  const [cecos, setCecos] = useState([]);
+  const [clientes, setClientes] = useState([]);
+  const [form, setForm] = useState(null);           // regla en edición (nueva o existente)
+  const [prueba, setPrueba] = useState({ asunto: "", de_correo: "", cuerpo: "" });
+  const [msg, setMsg] = useState("");
+  const cargar = async () => {
+    const [r, c, m] = await Promise.all([
+      suave("cc_reglas_cl?select=*&order=orden,id", null),
+      suave("vw_ceco_supervisor_hoy_cl?select=ceco,supervisor,correos&order=ceco", []),
+      suave("vw_cecos_mant_cl?select=cliente", []),
+    ]);
+    setReglas(r); setCecos(c || []);
+    setClientes([...new Set([...(m || []).map((x) => x.cliente), ...((r || []).map((x) => x.cliente))].filter(Boolean))].sort());
+  };
+  useEffect(() => { cargar(); }, []);
+  if (reglas === null) return <div className="mt-card"><div className="mt-sub" style={{ color: AMBAR }}>Falta correr los SQL del paso 3 (cc_reglas_cl).</div></div>;
+  const supDe = (k) => (cecos.find((x) => x.ceco === k) || {}).supervisor;
+  const opcionCeco = (k) => <option key={k.ceco} value={k.ceco}>{k.ceco} · {k.supervisor || "sin supervisor"}</option>;
+
+  const guardar = async () => {
+    setMsg("");
+    const f = form;
+    if (!f.texto.trim()) { setMsg("Escribe el texto de la condición."); return; }
+    if (f.asignacion === "ceco" && !f.ceco) { setMsg("Elige el CECO fijo."); return; }
+    if (f.asignacion === "dt_comuna" && !f.ceco_rm && !f.ceco_v) { setMsg("Elige al menos el CECO de RM o el de la V región."); return; }
+    const fila = { campo: f.campo, operador: f.operador, texto: f.texto.trim(), cliente: f.cliente.trim() || null, asignacion: f.asignacion,
+      ceco: f.asignacion === "ceco" ? f.ceco : null, ceco_rm: f.asignacion === "dt_comuna" ? f.ceco_rm || null : null,
+      ceco_v: f.asignacion === "dt_comuna" ? f.ceco_v || null : null, activa: !!f.activa, actualizado_por: quien, actualizado_en: new Date().toISOString() };
+    const txt = `Si ${(CAMPOS.find((c) => c[0] === fila.campo) || [])[1]} ${(OPERADORES.find((o) => o[0] === fila.operador) || [])[1]} «${fila.texto}» → ${fila.cliente || "sin cliente"} · ${describeAsignacion(fila)}${fila.activa ? "" : " (inactiva)"}`;
+    try {
+      if (f.id) {
+        await api(`cc_reglas_cl?id=eq.${f.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(fila) });
+        await registrar("automatizaciones", `Regla ${f.orden} editada: ${txt}`, quien);
+      } else {
+        const orden = reglas.length ? Math.max(...reglas.map((x) => Number(x.orden) || 0)) + 1 : 1;
+        await api("cc_reglas_cl", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ ...fila, orden }) });
+        await registrar("automatizaciones", `Regla nueva ${orden}: ${txt}`, quien);
+      }
+      setForm(null); setMsg("✓ Regla guardada: rige para los correos que lleguen desde ahora."); await cargar();
+    } catch (e) { setMsg("No se pudo guardar: " + e.message); }
+  };
+  const mover = async (i, d) => {
+    const a = reglas[i], b = reglas[i + d];
+    if (!b) return;
+    try {
+      await api(`cc_reglas_cl?id=eq.${a.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ orden: b.orden }) });
+      await api(`cc_reglas_cl?id=eq.${b.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ orden: a.orden }) });
+      await registrar("automatizaciones", `Orden: la regla «${a.texto}» pasa a la posición ${b.orden} y «${b.texto}» a la ${a.orden}`, quien);
+      await cargar();
+    } catch (e) { setMsg("No se pudo ordenar: " + e.message); }
+  };
+  const activar = async (r) => {
+    try {
+      await api(`cc_reglas_cl?id=eq.${r.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ activa: !r.activa, actualizado_por: quien, actualizado_en: new Date().toISOString() }) });
+      await registrar("automatizaciones", `Regla ${r.orden} «${r.texto}» ${r.activa ? "desactivada" : "activada"}`, quien);
+      await cargar();
+    } catch (e) { setMsg("No se pudo cambiar: " + e.message); }
+  };
+
+  // Prueba: qué regla calza con un correo de ejemplo (también la que se está editando).
+  const activas = reglas.filter((r) => r.activa);
+  const hayPrueba = prueba.asunto.trim() || prueba.de_correo.trim() || prueba.cuerpo.trim();
+  const gana = hayPrueba ? activas.find((r) => calzaRegla(r, prueba)) : null;
+  const calzaForm = hayPrueba && form && form.texto.trim() ? calzaRegla(form, prueba) : null;
+  const ordenesPrueba = [...new Set(`${prueba.asunto} ${prueba.cuerpo}`.match(/(?<![\d+])\d{7,10}(?!\d)/g) || [])];
+
+  const F = form;
+  const setF = (k, v) => setForm({ ...form, [k]: v });
+  return (
+    <div>
+      <div className="mt-card">
+        <div className="mt-tit">⚙️ Automatizaciones · reglas que asignan solo cada correo de la Casilla postventa</div>
+        <div className="mt-sub">
+          Se evalúan en orden: gana la primera que calza. Lo que no calza con ninguna queda en «Por asignar» para la ejecutiva. El supervisor siempre sale del CECO
+          según Supervisores, CECO y reemplazos (por eso aquí se elige el CECO y no la persona). Para Canon se busca la orden en DispatchTrack, porque Canon tiene dos
+          operaciones y solo la comuna dice cuál corresponde. Cada cambio queda en el historial con quién y cuándo.
+        </div>
+        {msg && <div className="mt-msg" style={{ color: msg.startsWith("✓") ? VERDE : ROJO, fontWeight: 700 }}>{msg}</div>}
+        <table className="mt-tabla">
+          <thead><tr><th>Orden</th><th>Si el correo…</th><th>Cliente</th><th>Entonces se asigna a…</th><th>Estado</th><th></th></tr></thead>
+          <tbody>
+            {reglas.map((r, i) => (
+              <tr key={r.id} style={{ opacity: r.activa ? 1 : .55, background: gana && gana.id === r.id ? "#e9f3ef" : undefined }}>
+                <td style={{ whiteSpace: "nowrap" }}><b>{r.orden}</b>
+                  <button className="mt-btn" style={{ marginLeft: 6, padding: "1px 6px" }} disabled={i === 0} onClick={() => mover(i, -1)}>▲</button>
+                  <button className="mt-btn" style={{ padding: "1px 6px" }} disabled={i === reglas.length - 1} onClick={() => mover(i, 1)}>▼</button></td>
+                <td>{(CAMPOS.find((c) => c[0] === r.campo) || [])[1]} {(OPERADORES.find((o) => o[0] === r.operador) || [])[1]} <b>«{r.texto}»</b></td>
+                <td>{r.cliente || "—"}</td>
+                <td style={{ fontSize: 12 }}>{describeAsignacion(r)}
+                  {r.asignacion === "ceco" && r.ceco && <div style={{ color: "#64748b" }}>{supDe(r.ceco) || <span style={{ color: ROJO }}>sin supervisor → «Por asignar»</span>}</div>}</td>
+                <td><button className={`mt-chip ${r.activa ? "on" : ""}`} onClick={() => activar(r)}>{r.activa ? "Activa" : "Inactiva"}</button></td>
+                <td><button className="mt-btn" onClick={() => setForm({ ...REGLA_VACIA, ...r, cliente: r.cliente || "", ceco: r.ceco || "", ceco_rm: r.ceco_rm || "", ceco_v: r.ceco_v || "" })}>Editar</button></td>
+              </tr>))}
+            <tr style={{ background: "#f8fafc" }}><td><b>Final</b></td><td>no calza con ninguna regla</td><td>Sin identificar</td><td colSpan={3}>Queda en «Por asignar» de la Casilla postventa, para la ejecutiva de Cuidado al Cliente</td></tr>
+          </tbody>
+        </table>
+        {!F && <button className="mt-btn pri" style={{ marginTop: 10 }} onClick={() => setForm({ ...REGLA_VACIA })}>+ Nueva regla</button>}
+      </div>
+
+      {F && (
+        <div className="mt-card" style={{ borderColor: NAVY }}>
+          <div className="mt-tit">{F.id ? `Editar la regla ${F.orden}` : "Nueva regla"}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 8 }}>
+            <label className="mt-lbl">Si el campo<select className="mt-in" value={F.campo} onChange={(e) => setF("campo", e.target.value)}>{CAMPOS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+            <label className="mt-lbl">Condición<select className="mt-in" value={F.operador} onChange={(e) => setF("operador", e.target.value)}>{OPERADORES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+            <label className="mt-lbl" style={{ flex: "1 1 200px" }}>Texto<input className="mt-in" value={F.texto} placeholder="ej.: @canontex.cl" onChange={(e) => setF("texto", e.target.value)} /></label>
+            <label className="mt-lbl">El cliente es<input className="mt-in" list="cc-clientes" value={F.cliente} placeholder="ej.: Canon" onChange={(e) => setF("cliente", e.target.value)} />
+              <datalist id="cc-clientes">{clientes.map((c) => <option key={c} value={c} />)}</datalist></label>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 8 }}>
+            <label className="mt-lbl">Y se asigna a<select className="mt-in" value={F.asignacion} onChange={(e) => setF("asignacion", e.target.value)}>
+              <option value="dt_comuna">Buscar la orden y asignar por comuna</option><option value="ceco">Un CECO fijo (su supervisor según el Mantenedor)</option></select></label>
+            {F.asignacion === "ceco" ? (
+              <label className="mt-lbl">CECO<select className="mt-in" value={F.ceco} onChange={(e) => setF("ceco", e.target.value)}><option value="">— Elegir —</option>{cecos.map(opcionCeco)}</select></label>
+            ) : (<>
+              <label className="mt-lbl">Comuna de RM va a<select className="mt-in" value={F.ceco_rm} onChange={(e) => setF("ceco_rm", e.target.value)}><option value="">— Ninguno —</option>{cecos.map(opcionCeco)}</select></label>
+              <label className="mt-lbl">Comuna de la V región va a<select className="mt-in" value={F.ceco_v} onChange={(e) => setF("ceco_v", e.target.value)}><option value="">— Ninguno —</option>{cecos.map(opcionCeco)}</select></label>
+            </>)}
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={!!F.activa} onChange={(e) => setF("activa", e.target.checked)} /> Activa</label>
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button className="mt-btn pri" onClick={guardar}>Guardar regla</button>
+            <button className="mt-btn" onClick={() => { setForm(null); setMsg(""); }}>Cancelar</button>
+          </div>
+        </div>)}
+
+      <div className="mt-card">
+        <div className="mt-tit">🧪 Probar con un correo</div>
+        <div className="mt-sub">Escribe un asunto y un remitente de ejemplo (y si quieres, parte del cuerpo) para ver qué regla lo asignaría antes de activarla.</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          <input className="mt-in" style={{ flex: "1 1 260px" }} placeholder="Asunto" value={prueba.asunto} onChange={(e) => setPrueba({ ...prueba, asunto: e.target.value })} />
+          <input className="mt-in" style={{ flex: "1 1 220px" }} placeholder="Remitente (correo)" value={prueba.de_correo} onChange={(e) => setPrueba({ ...prueba, de_correo: e.target.value })} />
+          <input className="mt-in" style={{ flex: "1 1 260px" }} placeholder="Cuerpo (opcional)" value={prueba.cuerpo} onChange={(e) => setPrueba({ ...prueba, cuerpo: e.target.value })} />
+        </div>
+        {hayPrueba && (
+          <div className="mt-msg" style={{ marginTop: 10, fontWeight: 600, color: gana ? VERDE : ROJO }}>
+            {gana ? <>Calza con la regla {gana.orden} · {gana.cliente || "sin cliente"}. {describeAsignacion(gana)}.
+              {gana.asignacion === "dt_comuna" && <> {ordenesPrueba.length ? `Buscaría en DispatchTrack: ${ordenesPrueba.join(", ")}.` : "No trae un número de orden: quedaría en «Por asignar»."}</>}
+              {gana.asignacion === "ceco" && <> Va a {supDe(gana.ceco) || "nadie: el CECO no tiene supervisor y quedaría en «Por asignar»"}.</>}</>
+              : "No calza con ninguna regla activa: quedaría en «Por asignar»."}
+            {calzaForm !== null && <div style={{ color: calzaForm ? VERDE : AMBAR, marginTop: 4 }}>La regla que estás editando {calzaForm ? "sí" : "no"} calza con este correo.</div>}
+          </div>)}
       </div>
     </div>
   );
