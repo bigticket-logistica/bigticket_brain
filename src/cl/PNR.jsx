@@ -17,6 +17,7 @@ import ModuloCanonCL from "./Canon";
 import BandejaPostventa from "./Bandeja";
 import EvaluacionBiggy from "./Evaluacion";
 import CasillaPnr from "./CasillaPnr";
+import CasillaPostventa from "./CasillaPostventa";
 
 // Quiénes ven "Biggy vs ejecutiva" (evaluación del Biggy). Para sumar a alguien,
 // agrega su correo del Brain a esta lista.
@@ -946,7 +947,7 @@ export default function ModuloPnrCL({ usuario }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
         <span style={{ fontSize: 18, fontWeight: 800, color: C.navy, letterSpacing: -.3, marginRight: 4 }}>Cuidado al Cliente</span>
         {[["pnr", "casilla_pnr", "Casilla PNR", "Mercado Libre · llega desde Logistic"],
-          ["postventa", "bandeja", "Casilla postventa", "Todo lo que llega a postventa@bigticket.cl"],
+          ["postventa", "casilla_pv", "Casilla postventa", "Todo lo que llega a postventa@bigticket.cl"],
           ["ol", "casilla_ol", "Casilla operador logístico", "Portal B2B y B2C · con el equipo de Luisa"]].map(([k, v, t, d]) => (
           <button key={k} onClick={() => setVista(v)}
             style={{ textAlign: "left", borderRadius: 10, padding: "7px 14px", cursor: "pointer", fontFamily: "inherit",
@@ -962,10 +963,10 @@ export default function ModuloPnrCL({ usuario }) {
       </div>
       {casilla !== "ol" && vista !== "casilla_pnr" && (
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-        <span style={{ fontSize: 11.5, color: C.suave }}>{casilla === "pnr" ? "Vistas anteriores de PNR:" : "Vistas actuales de postventa (se reemplazan en el paso 3):"}</span>
+        <span style={{ fontSize: 11.5, color: C.suave }}>{casilla === "pnr" ? "Vistas anteriores de PNR:" : "Vistas anteriores de postventa (se retiran al apagar Pipefy):"}</span>
         {(casilla === "pnr"
           ? [["casilla_pnr", "← Volver a la Casilla PNR"], ["casos", "Lista PNR"], ["enviados", "Correos enviados"]]
-          : [["bandeja", "Bandeja"], ["canon", "Canon"], ...(puedeEvaluar ? [["evaluacion", "Biggy vs ejecutiva"]] : [])]).map(([k, et]) => (
+          : [["casilla_pv", "Casilla postventa"], ["bandeja", "Bandeja"], ["canon", "Canon"], ...(puedeEvaluar ? [["evaluacion", "Biggy vs ejecutiva"]] : [])]).map(([k, et]) => (
           <button key={k} onClick={() => setVista(k)}
             style={{ fontSize: 12, fontWeight: 700, borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontFamily: "inherit",
               border: `1px solid ${C.navy}`, background: vista === k ? C.navy : "#fff", color: vista === k ? "#fff" : C.navy }}>
@@ -984,6 +985,8 @@ export default function ModuloPnrCL({ usuario }) {
       )}
 
       {vista === "casilla_pnr" && <CasillaPnr onVistaAnterior={() => setVista("casos")} />}
+
+      {vista === "casilla_pv" && <CasillaPostventa usuario={usuario} />}
 
       {vista === "casilla_ol" && (
         <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 14, padding: "18px 20px", color: C.suave, fontSize: 13 }}>
