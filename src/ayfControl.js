@@ -72,3 +72,21 @@ export const informesEnviados = () => rpc("control_informes_enviados");
 export const correosEstado = () => rpc("control_correos_estado");
 export const correosCambiar = (accion, confirmar = null) =>
   rpc("control_correos_cambiar", { p_accion: accion, p_huella: confirmar });
+
+// Accesos (EN-2026-0011 entrega 2). La lista y la marca de acceso vienen de la base; dar acceso y restablecer clave
+// pasan por /api/ayf-accesos, que primero pide autorización a la base con esta misma sesión. Nadie ve ni escribe claves.
+export const accesosEstado = () => rpc("control_accesos");
+export async function accesoPedir(accion, correo) {
+  const { data } = await clienteControl.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) throw new Error("Tu sesión de Control AyF expiró; vuelve a entrar.");
+  const r = await fetch("/api/ayf-accesos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ accion, correo }),
+  });
+  let j = {};
+  try { j = await r.json(); } catch { j = {}; }
+  if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo completar (" + r.status + ")");
+  return j.mensaje || "Listo";
+}

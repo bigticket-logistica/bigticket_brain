@@ -7,7 +7,7 @@ import {
   resumenMes, resumenIndicadores, resumenVolumen, resumenExcepciones,
   listarPersonas, listarAusencias, pendientesActividades,
   informeVistaPrevia, informeEnviarPrueba, informesEnviados,
-  correosEstado, correosCambiar,
+  correosEstado, correosCambiar, accesosEstado, accesoPedir,
 } from "./ayfControl";
 import {
   textoTipoInforme, textoEstadoEnvio, extraerVistaPrevia,
@@ -238,6 +238,93 @@ function Interruptores() {
   );
 }
 
+// Accesos (EN-2026-0011 entrega 2): marca de acceso por persona, Dar acceso y Restablecer clave.
+// La base autoriza y registra; Supabase envía el correo con un enlace para que la persona elija su clave.
+function Accesos() {
+  const [est, setEst] = useState(null);
+  const [error, setError] = useState("");
+  const [pidiendo, setPidiendo] = useState(null); // { accion, correo, nombre }
+  const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState({ tipo: "", msg: "" });
+
+  const cargar = useCallback(async () => {
+    setError("");
+    try { setEst(await accesosEstado()); } catch (e) { setError(e.message || String(e)); }
+  }, []);
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const confirmar = async () => {
+    const p = pidiendo;
+    setOcupado(true); setAviso({ tipo: "", msg: "" });
+    try { setAviso({ tipo: "ok", msg: await accesoPedir(p.accion, p.correo) }); }
+    catch (e) { setAviso({ tipo: "error", msg: e.message || String(e) }); }
+    setPidiendo(null); setOcupado(false); cargar();
+  };
+
+  if (!est) return <div className="cay-card">{error ? <div className="cay-err">{error}</div> : <p className="cay-vacio">Cargando…</p>}</div>;
+
+  const personas = lista(est.personas);
+  const conAcceso = (p) => p.tiene_cuenta && p.confirmada;
+  const sinAcceso = personas.filter((p) => !conAcceso(p)).length;
+  return (
+    <>
+      <div className="cay-card">
+        <div className="sec-title">Accesos a la Bitácora</div>
+        <div className="sec-sub">
+          {personas.length} personas activas · {sinAcceso ? `${sinAcceso} sin acceso` : "todas tienen acceso"}.
+          {" "}Nadie ve ni escribe claves: la persona recibe un correo con un enlace y elige la suya.
+        </div>
+        {est.modo_prueba && <p className="cay-info"><span className="cay-pill med">Modo prueba</span> por ahora solo funciona con personas de prueba.</p>}
+        {error && <div className="cay-err">{error}</div>}
+        {aviso.tipo === "ok" && <p className="cay-info">✅ {aviso.msg}</p>}
+        {aviso.tipo === "error" && <div className="cay-err">{aviso.msg}</div>}
+        {pidiendo && (
+          <div className="cay-top" style={{ background: "#fff8ef", padding: 10, borderRadius: 8 }}>
+            <span>
+              {pidiendo.accion === "dar_acceso" ? "¿Dar acceso a " : "¿Enviar un enlace para elegir clave nueva a "}
+              <strong>{pidiendo.nombre}</strong> ({pidiendo.correo})?
+              {pidiendo.accion === "restablecer" && " Su clave actual sigue sirviendo hasta que elija la nueva."}
+            </span>
+            <button className="cay-btn" disabled={ocupado} onClick={confirmar}>{ocupado ? "Enviando…" : "Sí, enviar"}</button>
+            <button className="cay-btn sec" disabled={ocupado} onClick={() => setPidiendo(null)}>Cancelar</button>
+          </div>
+        )}
+        <div className="cay-scroll">
+          <table>
+            <thead><tr><th>Persona</th><th>Área</th><th>Acceso</th><th>Último ingreso</th><th></th></tr></thead>
+            <tbody>
+              {personas.map((p) => (
+                <tr key={p.correo}>
+                  <td>{p.nombre}{p.es_prueba ? " (prueba)" : ""}<div className="cay-por">{p.correo}</div></td>
+                  <td>{p.area}</td>
+                  <td><span className={"cay-pill " + (conAcceso(p) ? "ok" : p.tiene_cuenta ? "med" : "bajo")}>{conAcceso(p) ? "Tiene acceso" : p.tiene_cuenta ? "Invitación pendiente" : "Sin acceso"}</span></td>
+                  <td>{p.ultimo_ingreso ? fechaHora(p.ultimo_ingreso) : "—"}</td>
+                  <td>
+                    <button className="cay-btn sec" disabled={ocupado}
+                      onClick={() => { setAviso({ tipo: "", msg: "" }); setPidiendo({ accion: conAcceso(p) ? "restablecer" : "dar_acceso", correo: p.correo, nombre: p.nombre }); }}>
+                      {conAcceso(p) ? "Restablecer clave" : p.tiene_cuenta ? "Reenviar acceso" : "Dar acceso"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <details style={{ marginTop: 10 }}>
+          <summary className="cay-info" style={{ cursor: "pointer" }}>Últimos accesos pedidos</summary>
+          {lista(est.ultimos).length ? (
+            <ul className="cay-exc">
+              {lista(est.ultimos).map((u, i) => (
+                <li key={i}>{u.accion === "dar_acceso" ? "Pidió acceso para" : "Pidió enlace de clave para"} {u.correo} <span className="cay-por">· {u.por} · {fechaHora(u.en)}</span></li>
+              ))}
+            </ul>
+          ) : <p className="cay-vacio">Aún no hay accesos registrados.</p>}
+        </details>
+      </div>
+    </>
+  );
+}
+
 function Informes() {
   const [tipo, setTipo] = useState("diario");
   const [vista, setVista] = useState(null);
@@ -408,8 +495,10 @@ export default function ControlAyF({ usuario }) {
           <div className="cay-areas" role="group" aria-label="Sección">
             <button type="button" aria-pressed={String(seccion === "control")} onClick={() => setSeccion("control")}>Control</button>
             <button type="button" aria-pressed={String(seccion === "informes")} onClick={() => setSeccion("informes")}>Informes</button>
+            <button type="button" aria-pressed={String(seccion === "accesos")} onClick={() => setSeccion("accesos")}>Accesos</button>
           </div>
           {seccion === "informes" && <Informes />}
+          {seccion === "accesos" && <Accesos />}
           {seccion === "control" && cargando && <p className="cay-vacio">Cargando…</p>}
           {seccion === "control" && error && <div className="cay-err">{error}</div>}
           {seccion === "control" && datos && !error && (
