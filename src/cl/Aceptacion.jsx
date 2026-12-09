@@ -8,6 +8,9 @@
 // que lee los pedidos de MELI cada 5 minutos):
 //   • vw_aceptacion_sc_dia   → una fila por SC y día de ruta, con el corte de las 20:30
 //   • cl_aceptacion_avisos   → correos enviados por rutas sin aceptar después del corte
+//   • cl_aceptacion_fotos    → foto por SC cada 5 minutos de las rutas de mañana (avance)
+//   • cl_aceptacion_hitos    → fotos fijas a las 14:00, 15:00, 17:30 y 20:30
+//   • cl_aceptacion_sc + vw_supervisor_ceco → nombre del SC, CECO y supervisor
 //
 // Regla de cumplimiento: un SC cumple si todas las rutas que MELI ofreció antes
 // del corte quedaron aceptadas a esa hora. Las canceladas por MELI no cuentan;
@@ -133,6 +136,235 @@ function descargarCSV(nombre, filas, columnas) {
 const th = { padding: "8px 10px", fontSize: 11.5, fontWeight: 700, color: "#475467", textAlign: "center", borderBottom: "1px solid #e4e7ec", whiteSpace: "nowrap", background: "#f8f9fb" };
 const td = { padding: "8px 10px", fontSize: 13, textAlign: "center", borderBottom: "0.5px solid #eef0f3", whiteSpace: "nowrap" };
 const DIAS_HISTORIAL = 14;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// AVANCE DE LA ACEPTACIÓN (para gerencia)
+// Vista 1 · Cada 5 minutos: la foto que elijas del día (por defecto la última), con la curva de cada SC.
+// Vista 2 · Por hito: 14:00, 15:00, 17:30 y 20:30, con un selector y la diferencia contra el hito anterior.
+// Por SC o por supervisor: rutas ofrecidas, aceptadas, no aceptadas y % de aceptación.
+// Ofrecidas = totales − canceladas por MELI · No aceptadas = pendientes + rechazadas.
+// ═══════════════════════════════════════════════════════════════════════════
+const HITOS = ["14:00", "15:00", "17:30", "20:30"];
+const normCeco = (c) => String(c || "").trim().toUpperCase().replace(/\s+/g, "_");
+const pctTexto = (p) => (p === null ? "—" : `${Math.round(p * 100)} %`);
+const colorPct = (p) => (p === null ? GRIS : p >= 1 ? VERDE : p >= 0.8 ? AMBAR : ROJO);
+
+function medir(f) {
+  const ofrecidas = Math.max(0, n(f.totales) - n(f.canceladas));
+  const aceptadas = n(f.aceptadas);
+  return { ofrecidas, aceptadas, noAceptadas: Math.max(0, ofrecidas - aceptadas), pct: ofrecidas ? aceptadas / ofrecidas : null };
+}
+
+async function apiTodo(path) {     // PostgREST entrega 1.000 filas por consulta: se pide por páginas
+  const out = [];
+  for (let off = 0; ; off += 1000) {
+    const d = await api(`${path}&limit=1000&offset=${off}`);
+    out.push(...(d || []));
+    if (!d || d.length < 1000) break;
+  }
+  return out;
+}
+
+function Curva({ puntos }) {        // puntos: % de 0 a 1 en orden de tiempo
+  const v = puntos.filter((x) => x !== null);
+  if (v.length < 2) return <span style={{ color: "#d0d5dd" }}>—</span>;
+  const W = 120, H = 26;
+  const pts = v.map((p, i) => `${(i / (v.length - 1)) * W},${H - 2 - p * (H - 4)}`).join(" ");
+  return (
+    <svg width={W} height={H} style={{ display: "block", margin: "0 auto" }}>
+      <line x1="0" x2={W} y1="2" y2="2" stroke="#e4e7ec" strokeDasharray="2 3" />
+      <polyline points={pts} fill="none" stroke={colorPct(v[v.length - 1])} strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+function Barra({ p }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
+      <div style={{ width: 70, height: 6, borderRadius: 3, background: "#eef0f3", overflow: "hidden" }}>
+        <div style={{ width: `${Math.round((p || 0) * 100)}%`, height: "100%", background: colorPct(p) }} />
+      </div>
+      <b style={{ color: colorPct(p), minWidth: 40, textAlign: "right" }}>{pctTexto(p)}</b>
+    </div>
+  );
+}
+
+function TablaAvance({ filas, agrupar, curvas, anterior, etiquetaAnterior }) {
+  // filas: [{ facility_id, nombre, supervisor, ofrecidas, aceptadas, noAceptadas, pct }]
+  const grupos = useMemo(() => {
+    if (agrupar === "sc") return filas.map((f) => ({ ...f, clave: f.facility_id }));
+    const m = new Map();
+    for (const f of filas) {
+      const k = f.supervisor || "Sin supervisor";
+      const g = m.get(k) || { clave: k, supervisor: k, scs: [], ofrecidas: 0, aceptadas: 0 };
+      g.scs.push(f.nombre || f.facility_id); g.ofrecidas += f.ofrecidas; g.aceptadas += f.aceptadas; m.set(k, g);
+    }
+    return [...m.values()].map((g) => ({ ...g, noAceptadas: g.ofrecidas - g.aceptadas, pct: g.ofrecidas ? g.aceptadas / g.ofrecidas : null }));
+  }, [filas, agrupar]);
+  const orden = [...grupos].sort((a, b) => (a.pct ?? 2) - (b.pct ?? 2) || b.noAceptadas - a.noAceptadas);
+  const tot = filas.reduce((t, f) => ({ o: t.o + f.ofrecidas, a: t.a + f.aceptadas }), { o: 0, a: 0 });
+  const totAnt = anterior ? [...anterior.values()].reduce((t, f) => t + f.aceptadas, 0) : null;
+  const antDe = (g) => {
+    if (!anterior) return null;
+    if (agrupar === "sc") return anterior.get(g.facility_id)?.aceptadas ?? null;
+    return filas.filter((f) => (f.supervisor || "Sin supervisor") === g.clave).reduce((t, f) => t + (anterior.get(f.facility_id)?.aceptadas || 0), 0);
+  };
+  const delta = (ahoraN, antes) => (antes === null || antes === undefined ? "—" : ahoraN - antes > 0 ? <span style={{ color: VERDE }}>+{ahoraN - antes}</span> : <span style={{ color: "#98a2b3" }}>{ahoraN - antes}</span>);
+  const cols = 5 + (agrupar === "sc" ? 1 : 0) + (curvas ? 1 : 0) + (anterior ? 1 : 0);
+  return (
+    <div style={{ background: "#fff", border: "0.5px solid #e4e7ec", borderRadius: 12, overflowX: "auto" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            <th style={{ ...th, textAlign: "left" }}>{agrupar === "sc" ? "SC" : "Supervisor"}</th>
+            {agrupar === "sc" && <th style={{ ...th, textAlign: "left" }}>Supervisor</th>}
+            <th style={th}>Rutas ofrecidas</th><th style={th}>Aceptadas</th><th style={th}>No aceptadas</th><th style={th}>% aceptación</th>
+            {anterior && <th style={th}>Aceptadas desde {etiquetaAnterior}</th>}
+            {curvas && <th style={th}>Avance del día</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {!orden.length && <tr><td style={{ ...td, color: GRIS }} colSpan={cols}>No hay fotos para este momento.</td></tr>}
+          {orden.map((g) => (
+            <tr key={g.clave}>
+              <td style={{ ...td, textAlign: "left" }}>
+                {agrupar === "sc"
+                  ? <><b style={{ color: NAVY }}>{g.nombre || g.facility_id}</b> <span style={{ color: GRIS, fontSize: 11.5 }}>({g.facility_id})</span></>
+                  : <><b style={{ color: NAVY }}>{g.supervisor}</b><div style={{ fontSize: 11, color: GRIS, whiteSpace: "normal" }}>{g.scs.join(" · ")}</div></>}
+              </td>
+              {agrupar === "sc" && <td style={{ ...td, textAlign: "left", color: "#475467" }}>{g.supervisor || "—"}</td>}
+              <td style={{ ...td, fontWeight: 700 }}>{g.ofrecidas}</td>
+              <td style={{ ...td, color: VERDE, fontWeight: 600 }}>{g.aceptadas}</td>
+              <td style={{ ...td, color: g.noAceptadas ? ROJO : "#98a2b3", fontWeight: g.noAceptadas ? 700 : 400 }}>{g.noAceptadas}</td>
+              <td style={td}><Barra p={g.pct} /></td>
+              {anterior && <td style={td}>{delta(g.aceptadas, antDe(g))}</td>}
+              {curvas && <td style={td}>{agrupar === "sc" ? <Curva puntos={curvas.get(g.facility_id) || []} /> : <span style={{ color: "#d0d5dd" }}>—</span>}</td>}
+            </tr>
+          ))}
+          {orden.length > 0 && (
+            <tr style={{ background: "#f8f9fb" }}>
+              <td style={{ ...td, textAlign: "left", fontWeight: 800, color: NAVY }}>Total Chile</td>
+              {agrupar === "sc" && <td style={td} />}
+              <td style={{ ...td, fontWeight: 800 }}>{tot.o}</td>
+              <td style={{ ...td, fontWeight: 800, color: VERDE }}>{tot.a}</td>
+              <td style={{ ...td, fontWeight: 800, color: tot.o - tot.a ? ROJO : "#98a2b3" }}>{tot.o - tot.a}</td>
+              <td style={td}><Barra p={tot.o ? tot.a / tot.o : null} /></td>
+              {anterior && <td style={{ ...td, fontWeight: 700 }}>{delta(tot.a, totAnt)}</td>}
+              {curvas && <td style={td} />}
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AvanceAceptacion({ fecha }) {
+  const [fotos, setFotos] = useState([]);
+  const [hitos, setHitos] = useState([]);
+  const [superDe, setSuperDe] = useState(new Map());
+  const [vista, setVista] = useState("5min");
+  const [agrupar, setAgrupar] = useState("sc");
+  const [momento, setMomento] = useState(null);   // índice de la foto elegida; null = la última
+  const [hito, setHito] = useState(null);
+  const [error, setError] = useState("");
+
+  const cargar = async () => {
+    try {
+      const [fo, hi, scs, sup] = await Promise.all([
+        apiTodo(`cl_aceptacion_fotos?select=tomada_at,facility_id,nombre,totales,aceptadas,canceladas&fecha_ruta=eq.${fecha}&order=tomada_at`),
+        api(`cl_aceptacion_hitos?select=tipo,tomada_at,facility_id,nombre,totales,aceptadas,canceladas&fecha_ruta=eq.${fecha}`),
+        api(`cl_aceptacion_sc?select=facility_id,ceco`),
+        api(`vw_supervisor_ceco?select=ceco,supervisor`),
+      ]);
+      const porCeco = new Map((sup || []).map((r) => [normCeco(r.ceco), r.supervisor]));
+      setSuperDe(new Map((scs || []).map((r) => [r.facility_id, porCeco.get(normCeco(r.ceco)) || null])));
+      setFotos(fo || []); setHitos(hi || []); setError("");
+    } catch (e) { setError(e.message || String(e)); }
+  };
+  useEffect(() => { setMomento(null); setHito(null); cargar(); const t = setInterval(cargar, 60000); return () => clearInterval(t); }, [fecha]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const conMedida = (f) => ({ facility_id: f.facility_id, nombre: f.nombre, supervisor: superDe.get(f.facility_id) || null, ...medir(f) });
+
+  // Vista 1: fotos agrupadas por momento
+  const tiempos = useMemo(() => [...new Set(fotos.map((f) => f.tomada_at))].sort(), [fotos]);
+  const idx = momento === null ? tiempos.length - 1 : Math.min(momento, tiempos.length - 1);
+  const tElegido = tiempos[idx];
+  const filasMomento = useMemo(() => fotos.filter((f) => f.tomada_at === tElegido).map(conMedida), [fotos, tElegido, superDe]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const curvas = useMemo(() => {
+    const m = new Map();
+    for (const f of fotos) {
+      if (tElegido && f.tomada_at > tElegido) continue;
+      if (!m.has(f.facility_id)) m.set(f.facility_id, []);
+      m.get(f.facility_id).push(medir(f).pct);
+    }
+    return m;
+  }, [fotos, tElegido]);
+
+  // Vista 2: hitos
+  const tomados = HITOS.filter((h) => hitos.some((x) => x.tipo === h));
+  const hitoElegido = hito && tomados.includes(hito) ? hito : tomados[tomados.length - 1] || null;
+  const filasHito = hitos.filter((x) => x.tipo === hitoElegido).map(conMedida);
+  const hitoAnterior = hitoElegido ? tomados[tomados.indexOf(hitoElegido) - 1] : null;
+  const anterior = hitoAnterior ? new Map(hitos.filter((x) => x.tipo === hitoAnterior).map((x) => [x.facility_id, medir(x)])) : null;
+  const horaHito = hitos.find((x) => x.tipo === hitoElegido)?.tomada_at;
+
+  const pestaña = (k, t) => (
+    <button key={k} onClick={() => setVista(k)} style={{ padding: "7px 14px", fontSize: 13, fontFamily: "inherit", cursor: "pointer", border: "none",
+      borderBottom: vista === k ? `2px solid ${NAVY}` : "2px solid transparent", background: "none", color: vista === k ? NAVY : "#667085", fontWeight: vista === k ? 700 : 500 }}>{t}</button>
+  );
+  const chip = (activo, onClick, texto, deshabilitado) => (
+    <button onClick={onClick} disabled={deshabilitado} style={{ padding: "5px 12px", fontSize: 12.5, borderRadius: 8, fontFamily: "inherit",
+      cursor: deshabilitado ? "default" : "pointer", opacity: deshabilitado ? 0.45 : 1,
+      border: activo ? `1px solid ${NAVY}` : "0.5px solid #d0d5dd", background: activo ? "#eef2ff" : "#fff", color: activo ? NAVY : "#475467", fontWeight: activo ? 700 : 500 }}>{texto}</button>
+  );
+
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div style={{ fontSize: 15, fontWeight: 800, color: NAVY, marginBottom: 2 }}>Avance de la aceptación · rutas del {diaTexto(fecha)}</div>
+      <div style={{ fontSize: 12, color: "#667085", marginBottom: 8 }}>
+        Fotos del {diaTexto(sumarDias(fecha, -1))}: una cada 5 minutos y las fijas de las 14:00, 15:00, 17:30 y 20:30. Ofrecidas no incluye las canceladas por MELI; no aceptadas = pendientes + rechazadas. El registro de fotos parte el 09/12/2026.
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, borderBottom: "0.5px solid #e4e7ec", marginBottom: 10 }}>
+        <div>{pestaña("5min", "Cada 5 minutos")}{pestaña("hito", "Por hito")}</div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", paddingBottom: 6 }}>
+          <span style={{ fontSize: 12, color: "#667085" }}>Ver por</span>
+          {chip(agrupar === "sc", () => setAgrupar("sc"), "SC")}
+          {chip(agrupar === "supervisor", () => setAgrupar("supervisor"), "Supervisor")}
+        </div>
+      </div>
+      {error && <div style={{ background: "#fdecec", color: ROJO, padding: "8px 12px", borderRadius: 10, fontSize: 12.5, marginBottom: 10 }}>{error}</div>}
+
+      {vista === "5min" && (
+        <>
+          {tiempos.length > 0 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, fontSize: 12.5, color: "#475467", flexWrap: "wrap" }}>
+              <span>Foto de las <b style={{ color: NAVY }}>{hora(tElegido)}</b>{idx === tiempos.length - 1 ? " (la más reciente)" : ""}</span>
+              <input type="range" min={0} max={tiempos.length - 1} value={idx}
+                onChange={(e) => setMomento(Number(e.target.value) === tiempos.length - 1 ? null : Number(e.target.value))}
+                style={{ flex: 1, minWidth: 180, maxWidth: 520 }} />
+              <span style={{ color: GRIS }}>{hora(tiempos[0])} → {hora(tiempos[tiempos.length - 1])} · {tiempos.length} fotos</span>
+            </div>
+          ) : <div style={{ fontSize: 12.5, color: GRIS, marginBottom: 10 }}>Todavía no hay fotos para el {diaTexto(fecha)}.</div>}
+          <TablaAvance filas={filasMomento} agrupar={agrupar} curvas={curvas} />
+        </>
+      )}
+
+      {vista === "hito" && (
+        <>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
+            {HITOS.map((h) => <span key={h}>{chip(h === hitoElegido, () => setHito(h), h, !tomados.includes(h))}</span>)}
+            <span style={{ fontSize: 12, color: GRIS, marginLeft: 6 }}>
+              {hitoElegido ? `Foto tomada a las ${hora(horaHito)}` : "Aún no se toma ningún hito para este día."}
+              {tomados.length < HITOS.length ? " · los hitos en gris todavía no se toman" : ""}
+            </span>
+          </div>
+          <TablaAvance filas={filasHito} agrupar={agrupar} anterior={anterior} etiquetaAnterior={hitoAnterior} />
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function ModuloAceptacionCL() {
   const hoy = hoyChile();
@@ -260,6 +492,11 @@ export default function ModuloAceptacionCL() {
       </div>
 
       {error && <div style={{ background: "#fdecec", color: ROJO, padding: "10px 14px", borderRadius: 10, fontSize: 13, marginBottom: 12 }}>{error}</div>}
+
+      {/* Avance cada 5 minutos y por hito */}
+      <AvanceAceptacion fecha={fecha} />
+
+      <div style={{ fontSize: 15, fontWeight: 800, color: NAVY, marginBottom: 8 }}>Cierre del corte de las 20:30</div>
 
       {/* Totales */}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
