@@ -1,4 +1,5 @@
-// Control de AyF: vista de SOLO LECTURA de la Bitácora de Administración y Finanzas.
+// Control de AyF: vista de la Bitácora de Administración y Finanzas. Solo lectura, salvo los interruptores
+// de los correos de cierre (Informes, EN-2026-0011), que la base valida y registra.
 // Datos de ayf (México) únicamente por funciones (rpc). Validar se hace en la Bitácora.
 import { useState, useEffect, useCallback } from "react";
 import {
@@ -6,6 +7,7 @@ import {
   resumenMes, resumenIndicadores, resumenVolumen, resumenExcepciones,
   listarPersonas, listarAusencias, pendientesActividades,
   informeVistaPrevia, informeEnviarPrueba, informesEnviados,
+  correosEstado, correosCambiar,
 } from "./ayfControl";
 import {
   textoTipoInforme, textoEstadoEnvio, extraerVistaPrevia,
@@ -126,6 +128,116 @@ function Seccion({ titulo, sub, children }) {
   );
 }
 
+const TEXTO_ACCION = {
+  diario_on: "Encendió el correo diario", diario_off: "Apagó el correo diario",
+  mensual_on: "Encendió el correo mensual", mensual_off: "Apagó el correo mensual",
+  envio_real: "Pasó a envío real", actualizar_lista: "Actualizó la lista de destinatarios",
+  modo_prueba: "Volvió a modo prueba",
+};
+const fechaHora = (t) => {
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("es-CL", { timeZone: "America/Santiago", dateStyle: "short", timeStyle: "short" });
+};
+
+// Interruptores de los correos de cierre (EN-2026-0011). Todo lo decide y registra la base:
+// la pantalla nunca manda destinatarios, solo confirma la huella de la lista que la base mostró.
+function Interruptores() {
+  const [est, setEst] = useState(null);
+  const [error, setError] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [pidiendoReal, setPidiendoReal] = useState(false);
+
+  const cargar = useCallback(async () => {
+    setError("");
+    try { setEst(await correosEstado()); } catch (e) { setError(e.message || String(e)); }
+  }, []);
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const cambiar = async (accion, confirmar = null) => {
+    setOcupado(true); setError("");
+    try { setEst(await correosCambiar(accion, confirmar)); setPidiendoReal(false); }
+    catch (e) { setError(e.message || String(e)); cargar(); }
+    setOcupado(false);
+  };
+
+  if (!est) {
+    return (
+      <div className="cay-card">
+        <div className="sec-title">Correos de cierre</div>
+        {error ? <div className="cay-err">{error}</div> : <p className="cay-vacio">Cargando…</p>}
+      </div>
+    );
+  }
+
+  const dest = lista(est.destinatarios);
+  const real = est.envio_real === true;
+  const fila = (nombre, hora, activo, on, off) => (
+    <div className="cay-top" style={{ justifyContent: "space-between", borderBottom: "1px solid #eef0f3", paddingBottom: 10 }}>
+      <div>
+        <strong>{nombre}</strong> <span className={"cay-pill " + (activo ? "ok" : "sin")}>{activo ? "Encendido" : "Apagado"}</span>
+        <div className="cay-info">{hora}</div>
+      </div>
+      <button className={"cay-btn" + (activo ? " sec" : "")} disabled={ocupado} onClick={() => cambiar(activo ? off : on)}>
+        {activo ? "Apagar" : "Encender"}
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="cay-card">
+      <div className="sec-title">Correos de cierre</div>
+      <div className="sec-sub">
+        {real
+          ? <>Modo: <span className="cay-pill bajo">Envío real</span> los correos llegan a las Jefaturas.</>
+          : <>Modo: <span className="cay-pill med">Prueba</span> todo llega solo a {est.correo_prueba}, aunque los correos estén encendidos.</>}
+      </div>
+      {error && <div className="cay-err">{error}</div>}
+
+      {fila("Correo diario", `Cada día hábil a las ${est.hora_diario}:00 (hora de Chile), con el día.`, est.diario_activo === true, "diario_on", "diario_off")}
+      {fila("Correo mensual", `El primer día hábil del mes a las ${String(est.hora_mensual).padStart(2, "0")}:00, con el mes anterior.`, est.mensual_activo === true, "mensual_on", "mensual_off")}
+
+      <div style={{ marginTop: 12 }}>
+        <strong>Quiénes reciben en envío real ({dest.length})</strong>
+        <div className="cay-info">Se arma sola con las Jefaturas y los administradores activos de Personas.</div>
+        {dest.length ? <ul style={{ margin: "6px 0", paddingLeft: 18, fontSize: 13 }}>{dest.map((c) => <li key={c}>{c}</li>)}</ul>
+          : <p className="cay-vacio">No hay Jefaturas activas.</p>}
+        {real && est.lista_al_dia === false && (
+          <div className="cay-top">
+            <span className="cay-err" style={{ margin: 0 }}>Personas cambió: la lista vigente no es esta.</span>
+            <button className="cay-btn sec" disabled={ocupado} onClick={() => cambiar("actualizar_lista", est.huella)}>Usar esta lista ({dest.length})</button>
+          </div>
+        )}
+      </div>
+
+      <div className="cay-top" style={{ marginTop: 12 }}>
+        {real ? (
+          <button className="cay-btn" style={{ background: "#b3261e" }} disabled={ocupado} onClick={() => cambiar("modo_prueba")}>Volver a modo prueba ahora</button>
+        ) : !pidiendoReal ? (
+          <button className="cay-btn sec" disabled={ocupado || !dest.length} onClick={() => setPidiendoReal(true)}>Pasar a envío real…</button>
+        ) : (
+          <>
+            <span>Esto enviará correos a <strong>{dest.length} personas reales</strong>. ¿Continuar?</span>
+            <button className="cay-btn" disabled={ocupado} onClick={() => cambiar("envio_real", est.huella)}>Sí, pasar a envío real</button>
+            <button className="cay-btn sec" disabled={ocupado} onClick={() => setPidiendoReal(false)}>Cancelar</button>
+          </>
+        )}
+      </div>
+      {!real && <p className="cay-info">Para que el primer correo real salga hoy, pasa a envío real antes de las {est.hora_diario}:00.</p>}
+
+      <details style={{ marginTop: 10 }}>
+        <summary className="cay-info" style={{ cursor: "pointer" }}>Últimos cambios</summary>
+        {lista(est.cambios).length ? (
+          <ul className="cay-exc">
+            {lista(est.cambios).map((c, i) => (
+              <li key={i}>{TEXTO_ACCION[c.accion] || c.accion} <span className="cay-por">· {c.por} · {fechaHora(c.en)}</span></li>
+            ))}
+          </ul>
+        ) : <p className="cay-vacio">Aún no hay cambios registrados.</p>}
+      </details>
+    </div>
+  );
+}
+
 function Informes() {
   const [tipo, setTipo] = useState("diario");
   const [vista, setVista] = useState(null);
@@ -167,6 +279,7 @@ function Informes() {
 
   return (
     <>
+      <Interruptores />
       <div className="cay-areas" role="group" aria-label="Tipo de correo">
         <button type="button" aria-pressed={String(tipo === "diario")} onClick={() => setTipo("diario")}>Correo diario</button>
         <button type="button" aria-pressed={String(tipo === "mensual")} onClick={() => setTipo("mensual")}>Correo mensual</button>
@@ -200,7 +313,6 @@ function Informes() {
       </div>
       <div className="cay-card">
         <div className="sec-title">Envíos recientes</div>
-        <p className="cay-info">Los envíos reales a Jefaturas están apagados hasta el OK de Camilo.</p>
         <div className="cay-top"><button className="cay-btn sec" onClick={cargarEnvios}>Actualizar envíos</button></div>
         {errEnvios && <div className="cay-err">{errEnvios}</div>}
         {!errEnvios && !envios.length ? <p className="cay-vacio">Aún no hay envíos registrados.</p> : (

@@ -1,6 +1,6 @@
 // Cliente propio del Brain hacia México (esquema ayf) para la vista de Control de AyF.
-// Sesión aparte (storageKey propia), sin cabecera x-usuario. SOLO lectura por rpc:
-// no se usa .from() ni se expone validar, desbloquear, cerrar ni guardar.
+// Sesión aparte (storageKey propia), sin cabecera x-usuario. Solo rpc: no se usa .from() ni se expone
+// validar, desbloquear, cerrar ni guardar. La única escritura son los interruptores de correos (EN-2026-0011).
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./shared";
 import { rangoMes } from "./controlAyfVista";
@@ -65,3 +65,10 @@ export const pendientesActividades = () => rpc("control_pendientes");
 export const informeVistaPrevia = (tipo) => rpc("control_informe_vista_previa", { p_tipo: tipo });
 export const informeEnviarPrueba = (tipo) => rpc("control_informe_enviar_prueba", { p_tipo: tipo });
 export const informesEnviados = () => rpc("control_informes_enviados");
+
+// Interruptores de los correos de cierre (EN-2026-0011). La base revisa el acceso y registra quién cambió qué.
+// accion: "diario_on" | "diario_off" | "mensual_on" | "mensual_off" | "envio_real" | "actualizar_lista" | "modo_prueba".
+// Para "envio_real" y "actualizar_lista", confirmar = huella de la lista que se mostró; si la lista cambió, la base lo rechaza.
+export const correosEstado = () => rpc("control_correos_estado");
+export const correosCambiar = (accion, confirmar = null) =>
+  rpc("control_correos_cambiar", { p_accion: accion, p_huella: confirmar });
