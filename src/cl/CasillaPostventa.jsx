@@ -164,22 +164,23 @@ export default function CasillaPostventa({ usuario }) {
 
   const cargar = useCallback(async () => {
     try {
-      const [casos, tareas, viejos, sups, evals, sla, cfg, resps] = await Promise.all([
+      const [casos, tareas, viejos, sups, evals, sla, cfg, resps, manual] = await Promise.all([
         suave("cc_casos_cl?select=*&order=recibido_en.desc&limit=3000", null),
         api("postventa_tareas_cl?card_id=like.cc:*&select=*&limit=6000"),
         api("canon_casos_cl?canal=in.(correo,formulario)&select=card_id,canal,creado_en,cerrado_en,titulo,pedido,mandante,remitente,correo,texto,ceco,supervisor,comuna,region,estado_pedido,ordenes_resumen,respuesta,revision_calificacion,revision_falta,revision_razon,biggy_resumen,fase&order=creado_en.desc&limit=3000"),
         api("vw_ceco_supervisor_hoy_cl?select=ceco,supervisor,correos"),
         api("postventa_evaluacion_cl?tema=eq.revision&select=card_id,veredicto,comentario,creado_en&order=creado_en"),
         api("postventa_sla_cl?origen=eq.canon_correo&select=sla_horas,aviso_horas,sin_domingos"),
-        api("postventa_config_cl?clave=in.(casilla_postventa_desde,pipefy_activo)&select=clave,valor"),
+        api("postventa_config_cl?clave=in.(casilla_postventa_desde,pipefy_activo,biggy_conversa)&select=clave,valor"),
         suave("cc_respuestas_cl?select=*&order=id&limit=5000", []),
+        suave("postventa_tareas_cl?estado=eq.revision_manual&select=*&order=respondida_en&limit=300", []),
       ]);
       const rp = {}; for (const r of resps || []) (rp[r.caso_id] = rp[r.caso_id] || []).push(r);
       const sp = {}; for (const s of sups || []) sp[claveCeco(s.ceco)] = s;
       const ev = {}; for (const e of evals || []) ev[e.card_id] = e;
       const tk = {}; for (const t of tareas || []) (tk[t.card_id] = tk[t.card_id] || []).push(t);
       setD({ casos, tareas: tk, viejos: (viejos || []).filter((c) => c.canal === "formulario" ? /canon/i.test(c.mandante || "") : true),
-        sups: sp, listaSups: sups || [], evals: ev, evalsLista: evals || [], resps: rp, sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
+        sups: sp, listaSups: sups || [], evals: ev, evalsLista: evals || [], resps: rp, manual: manual || [], sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
       setError("");
     } catch (e) { setError("No se pudo cargar la Casilla postventa: " + e.message); }
   }, []);
@@ -257,6 +258,7 @@ export default function CasillaPostventa({ usuario }) {
         {[["Por asignar", porAsignar.length, "el sistema no encontró CECO", porAsignar.length ? C.rojo : C.texto],
           ["Sin respuesta del supervisor", sinResp, `dentro de las ${slaH} h`, C.naranja],
           ["Devueltas por el Biggy", devueltas, "respuesta que no salió al mandante", C.ambar],
+          ["Revisión manual", d.manual.length, "el Biggy no estaba seguro o volvió a fallar", d.manual.length ? C.rojo : C.texto],
           ["Equipo por responder", equipoPend, `${CECO_EQUIPO}: se responden desde el Brain`, equipoPend ? C.naranja : C.texto],
           ["Auditorías por revisar", porRevisar, "tu veredicto ajusta al Biggy", C.navy],
           ["Cerrados", cerrados, "gestiones guardadas en el Brain", C.verde]].map(([t, v, n, col]) => (
@@ -277,7 +279,9 @@ export default function CasillaPostventa({ usuario }) {
           : <div style={{ fontSize: 13, color: C.verde, fontWeight: 600 }}>Nada por asignar</div>}
       </div>
 
-      <Entrenamiento evals={d.evalsLista} />
+      <RevisionManual tareas={d.manual} sups={d.sups} quien={quien} onListo={cargar} />
+
+      <Entrenamiento evals={d.evalsLista} modo={d.cfg.biggy_conversa === "activo" ? "activo" : "sombra"} quien={quien} onListo={cargar} />
 
       <div style={{ ...tarjeta, padding: 0, overflow: "hidden" }}>
         <div style={{ padding: "16px 18px 8px" }}>
@@ -367,7 +371,9 @@ function Historial({ x, sups, quien, onListo }) {
   const [eventos, setEventos] = useState(null);
   const [fotos, setFotos] = useState([]);
   const [verCorreo, setVerCorreo] = useState(false);
+  const [charla, setCharla] = useState([]);
   const rb = x.respuestasBrain || [];
+  useEffect(() => { let vivo = true; suave(`postventa_mensajes_cl?card_id=eq.${encodeURIComponent(x.clave)}&select=*&order=creado_en`, []).then((l) => vivo && setCharla(l || [])); return () => { vivo = false; }; }, [x.clave]);
   useEffect(() => {
     let vivo = true;
     suave(`postventa_eventos_cl?card_id=eq.${encodeURIComponent(x.clave)}&select=tipo,detalle,creado_en&order=creado_en`, []).then((e) => vivo && setEventos(e));
@@ -431,15 +437,100 @@ function Historial({ x, sups, quien, onListo }) {
           <summary style={{ cursor: "pointer", fontWeight: 700, color: C.navy }}>Todo lo que hizo el Biggy ({ev.length})</summary>
           {ev.map((e, i) => <div key={i} style={{ marginTop: 4 }}><b>{fecha(e.creado_en)}</b> · {e.detalle}</div>)}
         </details>)}
+      {charla.length > 0 && <Conversacion mensajes={charla} sups={sups} />}
       {x.equipo && <ResponderBrain x={x} quien={quien} onListo={onListo} />}
       <Seguimiento x={x} sups={sups} quien={quien} onListo={onListo} />
     </div>
   );
 }
 
+// ── Revisión manual: el Biggy no estaba seguro o la respuesta volvió a fallar ──
+// La ejecutiva decide: aprobar (sale al cliente) o devolver al supervisor con su comentario.
+function RevisionManual({ tareas, sups, quien, onListo }) {
+  if (!tareas.length) return null;
+  return (
+    <div style={{ ...tarjeta, marginBottom: 14, borderColor: "#f1b5ae" }}>
+      <div style={{ fontSize: 18, fontWeight: 800, color: C.navy }}>Revisión manual · decide la ejecutiva</div>
+      <div style={{ fontSize: 12.5, color: C.suave, marginBottom: 6 }}>
+        Respuestas que el Biggy no aprobó solo: no estaba seguro, o el supervisor ya la corrigió una vez y sigue incompleta. Si la apruebas, sale al cliente; si la devuelves, vuelve a la bitácora con tu comentario.
+      </div>
+      {tareas.map((t) => <FilaManual key={t.id} t={t} sup={(sups[claveCeco(t.ceco)] || {}).supervisor} quien={quien} onListo={onListo} />)}
+    </div>
+  );
+}
+function FilaManual({ t, sup, quien, onListo }) {
+  const [nota, setNota] = useState("");
+  const [msg, setMsg] = useState("");
+  const registrar = async (tipo, detalle) => {
+    await api("postventa_eventos_cl", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ card_id: t.card_id, tarea_id: t.id, tipo, detalle }) }).catch(() => {});
+  };
+  const aprobar = async () => {
+    if (!window.confirm("¿Aprobar esta respuesta? Sale al cliente desde postventa@ en unos minutos.")) return;
+    try {
+      await api(`postventa_tareas_cl?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ estado: "aprobada", aprobada_en: new Date().toISOString() }) });
+      await registrar("revision", `${quien} aprobó a mano la respuesta de ${t.ceco}${nota.trim() ? `: ${nota.trim()}` : ""}`);
+      onListo();
+    } catch (e) { setMsg("No se pudo aprobar: " + e.message); }
+  };
+  const devolver = async () => {
+    if (nota.trim().length < 10) { setMsg("Escribe qué le falta (al menos 10 letras): el supervisor lo ve en su bitácora."); return; }
+    try {
+      await api(`postventa_tareas_cl?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ estado: "devuelta", revision_falta: nota.trim().slice(0, 300), veces_devuelta: Number(t.veces_devuelta || 0) + 1 }) });
+      await api("postventa_mensajes_cl", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ tarea_id: t.id, card_id: t.card_id, de: "ejecutiva", autor: quien, texto: nota.trim(), visible: true }) });
+      await registrar("revision", `${quien} devolvió la respuesta a ${t.ceco}: ${nota.trim()}`);
+      onListo();
+    } catch (e) { setMsg("No se pudo devolver: " + e.message); }
+  };
+  return (
+    <div style={{ borderTop: `1px solid ${C.borde}`, padding: "10px 0", display: "grid", gap: 6 }}>
+      <div><span style={{ fontWeight: 700, color: C.navy }}>{t.titulo || "(sin asunto)"}</span>
+        <span style={{ fontSize: 11.5, color: C.suave }}> · {t.ceco}{sup ? ` · ${sup}` : ""}{t.cliente ? ` · ${t.cliente}` : ""} · respondió {fecha(t.respondida_en)}</span></div>
+      <div style={{ fontSize: 12.5, background: C.grisTenue, borderRadius: 8, padding: "6px 10px", whiteSpace: "pre-wrap" }}>{t.respuesta || "—"}</div>
+      <div style={{ fontSize: 12, color: C.rojo }}>{[t.revision_calificacion && (CALIF[t.revision_calificacion] ? CALIF[t.revision_calificacion][0] : t.revision_calificacion), t.revision_razon, t.revision_falta && `Falta: ${t.revision_falta}`].filter(Boolean).join(" · ")}</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <input style={{ ...inp, flex: "1 1 320px" }} placeholder="Tu comentario (obligatorio para devolver; el supervisor lo ve)" value={nota} onChange={(e) => setNota(e.target.value)} />
+        <button style={boton(true, C.verde)} onClick={aprobar}>Aprobar: sale al cliente</button>
+        <button style={boton(false, C.rojo)} onClick={devolver}>Devolver al supervisor</button>
+      </div>
+      {msg && <div style={{ fontSize: 12, color: C.rojo, fontWeight: 600 }}>{msg}</div>}
+    </div>
+  );
+}
+
+// ── Conversación con el supervisor (4c): cada ida y vuelta con fecha y hora ──
+function Conversacion({ mensajes, sups }) {
+  const QUIEN = { supervisor: ["Supervisor", C.navy, "#fff"], biggy: ["Biggy", C.naranja, C.naranjaTenue], ejecutiva: ["Cuidado al Cliente", C.verde, C.verdeTenue] };
+  return (
+    <div style={{ marginTop: 10, background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 12, padding: "12px 14px" }}>
+      <div style={{ fontSize: 14, fontWeight: 800, color: C.navy, marginBottom: 8 }}>Conversación con el supervisor</div>
+      <div style={{ display: "grid", gap: 8 }}>
+        {mensajes.map((m) => { const [et, col, bg] = QUIEN[m.de] || [m.de, C.gris, "#fff"]; return (
+          <div key={m.id} style={{ justifySelf: m.de === "supervisor" ? "start" : "end", maxWidth: "80%", background: m.visible ? bg : "#fff", border: `1px ${m.visible ? "solid" : "dashed"} ${col}`, borderRadius: 10, padding: "8px 10px" }}>
+            <div style={{ fontSize: 11, color: col, fontWeight: 700 }}>{et}{m.autor && m.de !== "biggy" ? ` · ${m.autor}` : ""} · {fecha(m.creado_en)}{!m.visible ? " · borrador en sombra (el supervisor no lo vio)" : ""}</div>
+            <div style={{ fontSize: 12.5, whiteSpace: "pre-wrap" }}>{m.texto}</div>
+          </div>); })}
+      </div>
+    </div>
+  );
+}
+
 // ── Entrenamiento del Biggy: cuántas calificaciones coinciden con Control y Gestión ──
 // Se cuenta el último veredicto de cada caso; «justa» = coincide. Por semana (lunes a domingo).
-function Entrenamiento({ evals }) {
+function Entrenamiento({ evals, modo, quien, onListo }) {
+  const [msgModo, setMsgModo] = useState("");
+  const cambiarModo = async () => {
+    const nuevo = modo === "activo" ? "sombra" : "activo";
+    if (!window.confirm(nuevo === "activo"
+      ? "¿Activar la conversación? Desde ahora, cuando el Biggy devuelva una respuesta, el supervisor verá su mensaje en la tarea de la bitácora."
+      : "¿Volver a modo sombra? El Biggy seguirá redactando sus mensajes, pero el supervisor no los verá.")) return;
+    try {
+      await api("postventa_config_cl?on_conflict=clave", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ clave: "biggy_conversa", valor: nuevo }]) });
+      await api("cc_cambios_cl", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ mantenedor: "entrenamiento", detalle: `Conversación del Biggy con el supervisor: ${modo} → ${nuevo}`, por: quien }) });
+      setMsgModo(nuevo === "activo" ? "✓ Conversación activa (en un minuto la ven los supervisores)." : "✓ Volvió a modo sombra."); onListo();
+    } catch (e) { setMsgModo("No se pudo cambiar: " + e.message); }
+  };
   const ult = {};
   for (const e of evals || []) ult[e.card_id] = e;           // vienen por fecha: queda el último
   const lista = Object.values(ult);
@@ -476,6 +567,14 @@ function Entrenamiento({ evals }) {
             </div>); })}
         </div>)
         : <div style={{ fontSize: 12.5, color: C.suave, marginTop: 8 }}>Todavía no hay veredictos. Se dan en el historial de cada caso, en «Tu seguimiento».</div>}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12, paddingTop: 10, borderTop: `1px solid ${C.borde}` }}>
+        <div style={{ flex: "1 1 380px", fontSize: 12.5, color: C.suave }}>
+          <b style={{ color: C.navy }}>Conversación con el supervisor: {modo === "activo" ? "activa" : "en modo sombra"}.</b>{" "}
+          {modo === "activo" ? "Cuando el Biggy devuelve una respuesta, el supervisor ve su mensaje en la tarea." : "El Biggy redacta su mensaje al supervisor, pero no se le muestra: compáralo en el historial de cada caso antes de activarlo."}
+        </div>
+        <button style={boton(modo !== "activo")} onClick={cambiarModo}>{modo === "activo" ? "Volver a modo sombra" : "Activar la conversación"}</button>
+      </div>
+      {msgModo && <div style={{ fontSize: 12, marginTop: 6, color: msgModo.startsWith("✓") ? C.verde : C.rojo, fontWeight: 600 }}>{msgModo}</div>}
     </div>
   );
 }
