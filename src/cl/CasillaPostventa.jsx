@@ -179,7 +179,7 @@ export default function CasillaPostventa({ usuario }) {
       const ev = {}; for (const e of evals || []) ev[e.card_id] = e;
       const tk = {}; for (const t of tareas || []) (tk[t.card_id] = tk[t.card_id] || []).push(t);
       setD({ casos, tareas: tk, viejos: (viejos || []).filter((c) => c.canal === "formulario" ? /canon/i.test(c.mandante || "") : true),
-        sups: sp, listaSups: sups || [], evals: ev, resps: rp, sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
+        sups: sp, listaSups: sups || [], evals: ev, evalsLista: evals || [], resps: rp, sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
       setError("");
     } catch (e) { setError("No se pudo cargar la Casilla postventa: " + e.message); }
   }, []);
@@ -276,6 +276,8 @@ export default function CasillaPostventa({ usuario }) {
         {porAsignar.length ? porAsignar.map((x) => <AsignarFila key={x.clave} x={x} sups={d.listaSups} quien={quien} onListo={cargar} />)
           : <div style={{ fontSize: 13, color: C.verde, fontWeight: 600 }}>Nada por asignar</div>}
       </div>
+
+      <Entrenamiento evals={d.evalsLista} />
 
       <div style={{ ...tarjeta, padding: 0, overflow: "hidden" }}>
         <div style={{ padding: "16px 18px 8px" }}>
@@ -435,6 +437,49 @@ function Historial({ x, sups, quien, onListo }) {
   );
 }
 
+// ── Entrenamiento del Biggy: cuántas calificaciones coinciden con Control y Gestión ──
+// Se cuenta el último veredicto de cada caso; «justa» = coincide. Por semana (lunes a domingo).
+function Entrenamiento({ evals }) {
+  const ult = {};
+  for (const e of evals || []) ult[e.card_id] = e;           // vienen por fecha: queda el último
+  const lista = Object.values(ult);
+  const lunes = (iso) => { const d = new Date(new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ }) + "T12:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+  const sem = {};
+  for (const e of lista) { const k = lunes(e.creado_en); (sem[k] = sem[k] || { justa: 0, exagerada: 0, blanda: 0 })[e.veredicto] = (sem[k][e.veredicto] || 0) + 1; }
+  const semanas = Object.keys(sem).sort().slice(-8);
+  const tot = lista.reduce((a, e) => { a[e.veredicto] = (a[e.veredicto] || 0) + 1; return a; }, {});
+  const n = (tot.justa || 0) + (tot.exagerada || 0) + (tot.blanda || 0);
+  const pct = (o) => { const t = (o.justa || 0) + (o.exagerada || 0) + (o.blanda || 0); return t ? Math.round(100 * (o.justa || 0) / t) : null; };
+  const color = (p) => (p == null ? C.gris : p >= 85 ? C.verde : p >= 70 ? C.ambar : C.rojo);
+  const p = pct(tot);
+  return (
+    <div style={{ ...tarjeta, marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "baseline" }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 800, color: C.navy }}>Entrenamiento del Biggy</div>
+          <div style={{ fontSize: 12.5, color: C.suave }}>Cuántas calificaciones del Biggy coinciden con las de Control y Gestión («auditoría justa»). Cada veredicto con comentario se le entrega al Biggy como corrección.</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 34, fontWeight: 800, color: color(p), lineHeight: 1.1 }}>{p == null ? "—" : `${p}%`}</div>
+          <div style={{ fontSize: 11.5, color: C.suave }}>coincide · {n} casos evaluados · {tot.exagerada || 0} demasiado exigente · {tot.blanda || 0} debió ser más exigente</div>
+        </div>
+      </div>
+      {semanas.length > 0 ? (
+        <div style={{ display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end", overflowX: "auto" }}>
+          {semanas.map((k) => { const q = pct(sem[k]), t = (sem[k].justa || 0) + (sem[k].exagerada || 0) + (sem[k].blanda || 0); return (
+            <div key={k} style={{ flex: "1 0 70px", textAlign: "center" }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: color(q) }}>{q}%</div>
+              <div style={{ height: 70, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+                <div style={{ width: 26, height: `${Math.max(4, q * 0.7)}px`, background: color(q), borderRadius: "4px 4px 0 0" }} /></div>
+              <div style={{ fontSize: 11, color: C.suave }}>sem. {k.slice(8, 10)}-{MESES[Number(k.slice(5, 7)) - 1]}</div>
+              <div style={{ fontSize: 10.5, color: C.tenue }}>{t} caso{t === 1 ? "" : "s"}</div>
+            </div>); })}
+        </div>)
+        : <div style={{ fontSize: 12.5, color: C.suave, marginTop: 8 }}>Todavía no hay veredictos. Se dan en el historial de cada caso, en «Tu seguimiento».</div>}
+    </div>
+  );
+}
+
 // ── Correo completo: todos los mensajes del hilo y sus adjuntos ─────────────
 function CorreoCompleto({ c }) {
   const [msjs, setMsjs] = useState(null);
@@ -531,15 +576,17 @@ function ResponderBrain({ x, quien, onListo }) {
 function Seguimiento({ x, sups, quien, onListo }) {
   const previo = x.veredicto;
   const [ver, setVer] = useState(previo ? previo.veredicto : "");
+  const [porQue, setPorQue] = useState(previo && previo.comentario ? previo.comentario : "");
   const [practica, setPractica] = useState("");
   const [ceco, setCeco] = useState("");
   const [msg, setMsg] = useState("");
   const guardarVeredicto = async (v) => {
-    setVer(v); setMsg("");
+    setMsg("");
+    if (v !== "justa" && porQue.trim().length < 10) { setMsg("Escribe por qué (al menos 10 letras): con eso el Biggy ajusta su criterio."); return; }
     try {
       await api("postventa_evaluacion_cl", { method: "POST", headers: { Prefer: "return=minimal" },
-        body: JSON.stringify({ card_id: x.clave, tema: "revision", veredicto: v, comentario: null, autor: quien }) });
-      setMsg("✓ Veredicto guardado"); onListo();
+        body: JSON.stringify({ card_id: x.clave, tema: "revision", veredicto: v, comentario: porQue.trim() || null, autor: quien }) });
+      setMsg(v === "justa" ? "✓ Veredicto guardado" : "✓ Veredicto guardado: el Biggy lo usa como corrección en sus próximas revisiones (unos 10 minutos)."); onListo();
     } catch (e) { setMsg("No se pudo guardar: " + e.message); }
   };
   const guardarPractica = async () => {
@@ -566,7 +613,13 @@ function Seguimiento({ x, sups, quien, onListo }) {
       {x.calificacion ? (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
           {[["justa", "Auditoría justa", C.verde], ["exagerada", "Demasiado exigente", C.ambar], ["blanda", "Debió ser más exigente", C.rojo]].map(([k, et, col]) => (
-            <button key={k} onClick={() => guardarVeredicto(k)} style={{ ...boton(ver === k, col) }}>{et}</button>))}
+            <button key={k} onClick={() => { setVer(k); setMsg(""); if (k === "justa") guardarVeredicto(k); }} style={{ ...boton(ver === k, col) }}>{et}</button>))}
+          {ver && ver !== "justa" && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", width: "100%" }}>
+              <input style={{ ...inp, flex: "1 1 320px" }} placeholder={ver === "exagerada" ? "¿Qué no debió exigir? (ej.: si trae la fecha de entrega, no exigir el motivo)" : "¿Qué debió exigir? (ej.: la respuesta debe decir la comuna)"}
+                value={porQue} onChange={(e) => setPorQue(e.target.value)} />
+              <button style={boton(true)} onClick={() => guardarVeredicto(ver)}>Guardar veredicto</button>
+            </div>)}
         </div>) : <div style={{ fontSize: 12, color: C.suave, marginBottom: 8 }}>El Biggy todavía no audita una respuesta de este caso.</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <input style={{ ...inp, flex: "1 1 320px" }} placeholder="Buena práctica para el Biggy (ej.: si la orden figura entregada, pedir la foto o la firma)" value={practica} onChange={(e) => setPractica(e.target.value)} />
