@@ -46,6 +46,23 @@ async function urlFirmada(path) {
 }
 
 const claveCeco = (x) => String(x || "").toUpperCase().replace(/[\s_]+/g, "");
+// CECO del equipo: casos que responde Cuidado al Cliente desde el Brain (sin tarea en la bitácora).
+const CECO_EQUIPO = "CUIDADO_CLIENTE";
+const esEquipo = (k) => claveCeco(k) === claveCeco(CECO_EQUIPO);
+// Vencimiento: horas corridas desde que llega el correo; si sinDomingos, el domingo no cuenta (igual que canon-cl.cjs).
+function vencimiento(inicioISO, horas, sinDomingos) {
+  let t = new Date(inicioISO).getTime(), resta = Math.round(horas * 60);
+  if (!sinDomingos) return t + resta * 60000;
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  for (let i = 0; i < 400 && resta > 0; i++) {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    const min = (Number(p.hour) % 24) * 60 + Number(p.minute), hasta = 1440 - min;
+    if (p.weekday === "Sun") { t += hasta * 60000; continue; }
+    const paso = Math.min(resta, hasta); t += paso * 60000; resta -= paso;
+  }
+  return t;
+}
+const pesoTxt = (b) => (b == null ? "" : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const diaCL = (iso) => (iso ? new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ }) : "");
 const hoyCL = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
@@ -75,7 +92,7 @@ const boton = (lleno, color = C.navy) => ({ fontSize: 12.5, fontWeight: 700, pad
   border: `1px solid ${color}`, background: lleno ? color : "#fff", color: lleno ? "#fff" : color });
 
 // ── Una fila de la lista, venga del buzón (nuevo) o de Pipefy (histórico) ────
-function filaNueva(c, tareas, sups, evals, ahora) {
+function filaNueva(c, tareas, sups, evals, ahora, resps = [], sla = {}) {
   const ts = tareas.filter((t) => t.estado !== "reasignada");
   const ordenes = Array.isArray(c.ordenes) ? c.ordenes : [];
   const respondio = ts.filter((t) => t.respondida_en);
@@ -84,6 +101,25 @@ function filaNueva(c, tareas, sups, evals, ahora) {
   const cerrado = c.estado === "cerrado";
   const aud = (ts.find((t) => t.revision_calificacion && t.estado !== "aprobada") || ts.find((t) => t.revision_calificacion) || {});
   const cecos = ts.length ? [...new Set(ts.map((t) => t.ceco))] : String(c.ceco || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const equipo = c.estado !== "por_asignar" && cecos.some(esEquipo);
+  if (equipo) {
+    const venceEq = vencimiento(c.recibido_en, Number(sla.sla_horas) || 24, !!sla.sin_domingos);
+    const ult = resps[resps.length - 1];
+    return {
+      clave: `cc:${c.id}`, tipo: "nuevo", caso: c, tareas: ts, respuestasBrain: resps, equipo: true, fechaIso: c.recibido_en, asunto: c.asunto || "(sin asunto)",
+      canal: "Correo", cliente: c.cliente, de: c.de_nombre || c.de_correo,
+      ordenes: ordenes.map((o) => o.orden).join(" · "), zona: "",
+      cecos: [CECO_EQUIPO], supervisores: ["Equipo Cuidado al Cliente"], porAsignar: false, cerrado, abierto: !cerrado,
+      respuesta: cerrado ? ["Respondida al cliente", C.verde, `Desde el Brain · ${fecha(c.cerrado_en)}`]
+        : ult && ult.estado === "por_enviar" ? ["Enviando…", C.navy, `Escrita por ${ult.por || "el equipo"}`]
+        : ult && ult.estado === "error" ? ["No se pudo enviar", C.rojo, ult.error || ""]
+        : ["Por responder desde el Brain", C.naranja, "Equipo Cuidado al Cliente"],
+      sla: cerrado ? (new Date(c.cerrado_en).getTime() > venceEq ? ["Respondido fuera de plazo", C.rojo] : ["Respondido a tiempo", C.verde])
+        : venceEq <= ahora ? [`Vencido hace ${duracion(venceEq - ahora)}`, C.rojo]
+        : [`Quedan ${duracion(venceEq - ahora)} · vence ${fecha(new Date(venceEq).toISOString())}`, venceEq - ahora < 5 * 3600000 ? C.naranja : C.navy],
+      auditoria: ["Comentario del Biggy", C.gris], calificacion: null, veredicto: evals[`cc:${c.id}`] || null,
+    };
+  }
   return {
     clave: `cc:${c.id}`, tipo: "nuevo", caso: c, tareas: ts, fechaIso: c.recibido_en, asunto: c.asunto || "(sin asunto)",
     canal: "Correo", cliente: c.cliente, de: c.de_nombre || c.de_correo,
@@ -128,7 +164,7 @@ export default function CasillaPostventa({ usuario }) {
 
   const cargar = useCallback(async () => {
     try {
-      const [casos, tareas, viejos, sups, evals, sla, cfg] = await Promise.all([
+      const [casos, tareas, viejos, sups, evals, sla, cfg, resps] = await Promise.all([
         suave("cc_casos_cl?select=*&order=recibido_en.desc&limit=3000", null),
         api("postventa_tareas_cl?card_id=like.cc:*&select=*&limit=6000"),
         api("canon_casos_cl?canal=in.(correo,formulario)&select=card_id,canal,creado_en,cerrado_en,titulo,pedido,mandante,remitente,correo,texto,ceco,supervisor,comuna,region,estado_pedido,ordenes_resumen,respuesta,revision_calificacion,revision_falta,revision_razon,biggy_resumen,fase&order=creado_en.desc&limit=3000"),
@@ -136,12 +172,14 @@ export default function CasillaPostventa({ usuario }) {
         api("postventa_evaluacion_cl?tema=eq.revision&select=card_id,veredicto,comentario,creado_en&order=creado_en"),
         api("postventa_sla_cl?origen=eq.canon_correo&select=sla_horas,aviso_horas,sin_domingos"),
         api("postventa_config_cl?clave=in.(casilla_postventa_desde,pipefy_activo)&select=clave,valor"),
+        suave("cc_respuestas_cl?select=*&order=id&limit=5000", []),
       ]);
+      const rp = {}; for (const r of resps || []) (rp[r.caso_id] = rp[r.caso_id] || []).push(r);
       const sp = {}; for (const s of sups || []) sp[claveCeco(s.ceco)] = s;
       const ev = {}; for (const e of evals || []) ev[e.card_id] = e;
       const tk = {}; for (const t of tareas || []) (tk[t.card_id] = tk[t.card_id] || []).push(t);
       setD({ casos, tareas: tk, viejos: (viejos || []).filter((c) => c.canal === "formulario" ? /canon/i.test(c.mandante || "") : true),
-        sups: sp, listaSups: sups || [], evals: ev, sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
+        sups: sp, listaSups: sups || [], evals: ev, resps: rp, sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
       setError("");
     } catch (e) { setError("No se pudo cargar la Casilla postventa: " + e.message); }
   }, []);
@@ -150,7 +188,7 @@ export default function CasillaPostventa({ usuario }) {
 
   const filas = useMemo(() => {
     if (!d) return [];
-    const nuevas = (d.casos || []).map((c) => filaNueva(c, d.tareas[`cc:${c.id}`] || [], d.sups, d.evals, ahora));
+    const nuevas = (d.casos || []).map((c) => filaNueva(c, d.tareas[`cc:${c.id}`] || [], d.sups, d.evals, ahora, d.resps[c.id] || [], d.sla));
     // Hasta que se apague Pipefy, los correos de Canon llegan por los dos lados: se muestra el de Pipefy solo si es anterior a la Casilla.
     const desde = d.cfg.casilla_postventa_desde ? Date.parse(d.cfg.casilla_postventa_desde) : Infinity;
     const viejas = d.viejos.filter((c) => new Date(c.creado_en).getTime() < desde).map((c) => filaPipefy(c, d.sups, d.evals));
@@ -168,6 +206,7 @@ export default function CasillaPostventa({ usuario }) {
   const devueltas = tareasAbiertas.filter((t) => t.estado === "devuelta").length;
   const porRevisar = filas.filter((x) => x.calificacion && !x.veredicto).length;
   const cerrados = filas.filter((x) => x.cerrado).length;
+  const equipoPend = filas.filter((x) => x.equipo && x.abierto).length;
   const slaH = Number(d.sla.sla_horas) || 24, avisoH = Number(d.sla.aviso_horas) || 5;
 
   const lista = filas.filter((x) => {
@@ -218,6 +257,7 @@ export default function CasillaPostventa({ usuario }) {
         {[["Por asignar", porAsignar.length, "el sistema no encontró CECO", porAsignar.length ? C.rojo : C.texto],
           ["Sin respuesta del supervisor", sinResp, `dentro de las ${slaH} h`, C.naranja],
           ["Devueltas por el Biggy", devueltas, "respuesta que no salió al mandante", C.ambar],
+          ["Equipo por responder", equipoPend, `${CECO_EQUIPO}: se responden desde el Brain`, equipoPend ? C.naranja : C.texto],
           ["Auditorías por revisar", porRevisar, "tu veredicto ajusta al Biggy", C.navy],
           ["Cerrados", cerrados, "gestiones guardadas en el Brain", C.verde]].map(([t, v, n, col]) => (
           <div key={t} style={tarjeta}>
@@ -287,6 +327,7 @@ function SelectorCeco({ sups, valor, onCambio }) {
   return (
     <select style={inp} value={valor} onChange={(e) => onCambio(e.target.value)}>
       <option value="">— Elegir CECO —</option>
+      <option value={CECO_EQUIPO}>{CECO_EQUIPO} · Equipo Cuidado al Cliente (se responde desde el Brain)</option>
       {sups.map((s) => <option key={s.ceco} value={s.ceco} disabled={!s.correos}>{s.ceco} · {s.supervisor || "sin supervisor"}</option>)}
     </select>
   );
@@ -301,7 +342,8 @@ function AsignarFila({ x, sups, quien, onListo }) {
   const [msg, setMsg] = useState("");
   const asignar = async () => {
     if (!ceco) { setMsg("Elige el CECO."); return; }
-    try { await pedirAsignacion(x, ceco, cliente.trim(), quien); setMsg(`✓ Asignado a ${ceco}: en unos 5 minutos baja la tarea a la bitácora.`); onListo(); }
+    try { await pedirAsignacion(x, ceco, cliente.trim(), quien);
+      setMsg(esEquipo(ceco) ? `✓ Asignado a ${ceco}: en unos 5 minutos queda listo para responder desde el Brain.` : `✓ Asignado a ${ceco}: en unos 5 minutos baja la tarea a la bitácora.`); onListo(); }
     catch (e) { setMsg("No se pudo asignar: " + e.message); }
   };
   return (
@@ -323,6 +365,7 @@ function Historial({ x, sups, quien, onListo }) {
   const [eventos, setEventos] = useState(null);
   const [fotos, setFotos] = useState([]);
   const [verCorreo, setVerCorreo] = useState(false);
+  const rb = x.respuestasBrain || [];
   useEffect(() => {
     let vivo = true;
     suave(`postventa_eventos_cl?card_id=eq.${encodeURIComponent(x.clave)}&select=tipo,detalle,creado_en&order=creado_en`, []).then((e) => vivo && setEventos(e));
@@ -339,11 +382,13 @@ function Historial({ x, sups, quien, onListo }) {
     pasos = [
       ["Caso creado", `${fecha(c.recibido_en)} · llegó por correo de ${c.de_nombre || c.de_correo}${c.resumen ? `. Pide: ${c.resumen}` : ""}`, "hecho"],
       ["El Biggy lo asignó", c.estado === "por_asignar" ? `Por asignar: ${c.motivo || "—"}` : c.regla_txt ? `${c.regla_txt} · CECO ${x.cecos.join(", ") || "—"}` : (primero("asignacion") || {}).detalle || "—", c.estado === "por_asignar" ? "observado" : x.cecos.length ? "hecho" : "pendiente"],
-      ["Enviado al supervisor", ts.length ? ts.map((t) => `Tarea a ${(sups.find((s) => claveCeco(s.ceco) === claveCeco(t.ceco)) || {}).supervisor || t.ceco} · ${fecha(t.creada_en)}`).join(" · ") : "Todavía no", ts.length ? "hecho" : "pendiente"],
-      ["El supervisor respondió", resp.length ? resp.map((t) => `${fecha(t.respondida_en)} · «${String(t.respuesta || "").slice(0, 300)}»`).join(" · ") : "Sin respuesta todavía", resp.length ? "hecho" : "pendiente"],
-      ["Auditoría del Biggy", aud ? `${CALIF[aud.revision_calificacion][0]}${aud.revision_esta ? `. Está: ${aud.revision_esta}` : ""}${aud.revision_falta ? `. Falta: ${aud.revision_falta}` : ""}` : "Sin auditoría todavía",
+      x.equipo ? ["Lo responde el equipo", "Equipo Cuidado al Cliente, desde el Brain (sin tarea en la bitácora)", "hecho"] : ["Enviado al supervisor", ts.length ? ts.map((t) => `Tarea a ${(sups.find((s) => claveCeco(s.ceco) === claveCeco(t.ceco)) || {}).supervisor || t.ceco} · ${fecha(t.creada_en)}`).join(" · ") : "Todavía no", ts.length ? "hecho" : "pendiente"],
+      x.equipo ? ["El equipo respondió", rb.length ? rb.map((r) => `${fecha(r.creado_en)} · ${r.por || "Equipo"} · «${String(r.texto).slice(0, 300)}»${r.estado === "error" ? ` · no se pudo enviar: ${r.error || ""}` : r.estado === "por_enviar" ? " · enviando…" : ""}`).join(" · ") : "Sin respuesta todavía", rb.some((r) => r.estado === "enviada") ? "hecho" : rb.some((r) => r.estado === "error") ? "observado" : "pendiente"]
+      : ["El supervisor respondió", resp.length ? resp.map((t) => `${fecha(t.respondida_en)} · «${String(t.respuesta || "").slice(0, 300)}»`).join(" · ") : "Sin respuesta todavía", resp.length ? "hecho" : "pendiente"],
+      x.equipo ? ["Comentario del Biggy", rb.filter((r) => r.comentario_biggy).map((r) => r.comentario_biggy).join(" · ") || "Lo deja cuando sale la respuesta (no la bloquea)", rb.some((r) => r.comentario_biggy) ? "hecho" : "pendiente"]
+      : ["Auditoría del Biggy", aud ? `${CALIF[aud.revision_calificacion][0]}${aud.revision_esta ? `. Está: ${aud.revision_esta}` : ""}${aud.revision_falta ? `. Falta: ${aud.revision_falta}` : ""}` : "Sin auditoría todavía",
         aud ? (aud.revision_calificacion === "correcta" ? "hecho" : "observado") : "pendiente"],
-      ["Respuesta al mandante", c.respuesta_texto ? `${fecha(c.cerrado_en)} · en el mismo hilo · «${c.respuesta_texto.slice(0, 400)}»` : "Sale cuando el Biggy aprueba la respuesta", c.respuesta_texto ? "hecho" : "pendiente"],
+      ["Respuesta al mandante", c.respuesta_texto ? `${fecha(c.cerrado_en)} · en el mismo hilo · «${c.respuesta_texto.slice(0, 400)}»` : x.equipo ? "Sale desde postventa@ cuando el equipo la envía" : "Sale cuando el Biggy aprueba la respuesta", c.respuesta_texto ? "hecho" : "pendiente"],
       ["Cierre", c.estado === "cerrado" ? `${fecha(c.cerrado_en)}${c.nuevo_mensaje_en ? ` · llegó un correo nuevo el ${fecha(c.nuevo_mensaje_en)}` : ""}` : "Abierto", c.estado === "cerrado" ? "hecho" : "pendiente"],
     ];
   } else {
@@ -362,14 +407,18 @@ function Historial({ x, sups, quien, onListo }) {
     <div style={{ background: C.grisTenue, padding: "14px 18px", borderBottom: `1px solid ${C.borde}` }}>
       <div style={{ fontSize: 14, fontWeight: 800, color: C.navy, marginBottom: 10 }}>Historial del caso · {x.asunto}</div>
       <div style={{ display: "grid", gap: 8 }}>
-        {pasos.map(([t, det, est], i) => (
-          <div key={t} style={{ display: "grid", gridTemplateColumns: "26px 1fr auto", gap: 10, alignItems: "center", background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 10, padding: "8px 12px" }}>
+        {pasos.map(([t, det, est], i) => {
+          const clic = i === 0 && x.tipo === "nuevo";
+          return (
+          <div key={t} onClick={clic ? () => setVerCorreo(!verCorreo) : undefined} title={clic ? "Ver el correo completo y sus adjuntos" : undefined}
+            style={{ display: "grid", gridTemplateColumns: "26px 1fr auto", gap: 10, alignItems: "center", background: "#fff", border: `1px solid ${clic ? C.navy : C.borde}`, borderRadius: 10, padding: "8px 12px", cursor: clic ? "pointer" : "default" }}>
             <span style={{ width: 24, height: 24, borderRadius: 12, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 800,
               background: est === "hecho" ? C.verde : est === "observado" ? C.rojo : C.grisTenue, color: ["hecho", "observado"].includes(est) ? "#fff" : C.suave }}>{i + 1}</span>
             <div><div style={{ fontSize: 13, fontWeight: 700 }}>{t}</div><div style={{ fontSize: 12, color: C.suave, whiteSpace: "pre-wrap" }}>{det}</div></div>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: ETQ[est][1] }}>{ETQ[est][0]}</span>
-          </div>))}
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: ETQ[est][1] }}>{clic ? (verCorreo ? "Ocultar el correo ▲" : `Ver el correo${(c.adjuntos_archivos || []).length ? ` y ${(c.adjuntos_archivos || []).length} adjunto(s)` : ""} ▼`) : ETQ[est][0]}</span>
+          </div>); })}
       </div>
+      {verCorreo && x.tipo === "nuevo" && <CorreoCompleto c={c} />}
       {fotos.length > 0 && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           {fotos.map((p) => p.u ? <a key={p.p} href={p.u} target="_blank" rel="noreferrer"><img src={p.u} alt="evidencia" style={{ width: 90, height: 90, objectFit: "cover", borderRadius: 8, border: `1px solid ${C.borde}` }} /></a>
@@ -380,12 +429,101 @@ function Historial({ x, sups, quien, onListo }) {
           <summary style={{ cursor: "pointer", fontWeight: 700, color: C.navy }}>Todo lo que hizo el Biggy ({ev.length})</summary>
           {ev.map((e, i) => <div key={i} style={{ marginTop: 4 }}><b>{fecha(e.creado_en)}</b> · {e.detalle}</div>)}
         </details>)}
-      {x.tipo === "nuevo" && c.cuerpo && (
-        <div style={{ marginTop: 8 }}>
-          <button style={{ ...boton(false), fontSize: 12 }} onClick={() => setVerCorreo(!verCorreo)}>{verCorreo ? "Ocultar el correo" : "Ver el correo original"}</button>
-          {verCorreo && <div style={{ marginTop: 8, background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 10, padding: "10px 12px", fontSize: 12.5, whiteSpace: "pre-wrap", maxHeight: 300, overflow: "auto" }}>{c.cuerpo}</div>}
-        </div>)}
+      {x.equipo && <ResponderBrain x={x} quien={quien} onListo={onListo} />}
       <Seguimiento x={x} sups={sups} quien={quien} onListo={onListo} />
+    </div>
+  );
+}
+
+// ── Correo completo: todos los mensajes del hilo y sus adjuntos ─────────────
+function CorreoCompleto({ c }) {
+  const [msjs, setMsjs] = useState(null);
+  const [links, setLinks] = useState({});
+  const adj = Array.isArray(c.adjuntos_archivos) ? c.adjuntos_archivos : [];
+  useEffect(() => {
+    let vivo = true;
+    suave(`postventa_correos_cl?hilo_id=eq.${encodeURIComponent(c.hilo_id)}&select=mensaje_id,recibido_en,de_correo,de_nombre,asunto,cuerpo,adjuntos&order=recibido_en`, [])
+      .then((l) => vivo && setMsjs(l && l.length ? l : [{ recibido_en: c.recibido_en, de_correo: c.de_correo, de_nombre: c.de_nombre, asunto: c.asunto, cuerpo: c.cuerpo }]));
+    Promise.all(adj.filter((a) => a.ruta).map((a) => urlFirmada(a.ruta).then((u) => [a.ruta, u]).catch(() => [a.ruta, null])))
+      .then((l) => vivo && setLinks(Object.fromEntries(l)));
+    return () => { vivo = false; };
+  }, [c.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const esImagen = (a) => /^image\//.test(a.tipo || "") || /\.(jpe?g|png|gif|webp)$/i.test(a.nombre || "");
+  return (
+    <div style={{ marginTop: 10, background: "#fff", border: `1px solid ${C.navy}`, borderRadius: 12, padding: "12px 14px" }}>
+      <div style={{ fontSize: 14, fontWeight: 800, color: C.navy, marginBottom: 8 }}>Correo completo{msjs && msjs.length > 1 ? ` · ${msjs.length} mensajes en el hilo` : ""}</div>
+      {!msjs ? <div style={{ fontSize: 12, color: C.suave }}>Cargando…</div> : msjs.map((m, i) => (
+        <div key={m.mensaje_id || i} style={{ borderTop: i ? `1px solid ${C.borde}` : "none", paddingTop: i ? 10 : 0, marginTop: i ? 10 : 0 }}>
+          <div style={{ fontSize: 12, color: C.suave }}><b style={{ color: C.texto }}>{m.de_nombre || m.de_correo}</b>{m.de_nombre ? ` <${m.de_correo}>` : ""} · {fecha(m.recibido_en)}{m.adjuntos ? " · 📎 con adjuntos" : ""}</div>
+          <div style={{ fontSize: 13, fontWeight: 700, margin: "2px 0 6px" }}>{m.asunto || "(sin asunto)"}</div>
+          <div style={{ fontSize: 12.5, whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", background: C.grisTenue, borderRadius: 8, padding: "8px 10px" }}>{m.cuerpo || "(sin texto)"}</div>
+        </div>))}
+      <div style={{ fontSize: 12.5, fontWeight: 800, color: C.navy, margin: "12px 0 6px" }}>Adjuntos</div>
+      {c.adjuntos && c.adjuntos_archivos == null ? <div style={{ fontSize: 12, color: C.ambar }}>El correo trae adjuntos: se están guardando (unos 5 minutos).</div>
+        : !adj.length ? <div style={{ fontSize: 12, color: C.suave }}>Sin adjuntos.</div>
+        : <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {adj.map((a, i) => a.omitido ? <span key={i} style={{ fontSize: 12, color: C.rojo }}>{a.nombre}: {a.omitido}</span> : (
+              <a key={a.ruta} href={links[a.ruta] || undefined} target="_blank" rel="noreferrer" download={a.nombre}
+                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, width: 130, textDecoration: "none", color: C.texto, border: `1px solid ${C.borde}`, borderRadius: 10, padding: 8, fontSize: 11.5 }}>
+                {esImagen(a) && links[a.ruta] ? <img src={links[a.ruta]} alt={a.nombre} style={{ width: 110, height: 80, objectFit: "cover", borderRadius: 6 }} />
+                  : <span style={{ fontSize: 28 }}>{/pdf/i.test(a.tipo || a.nombre) ? "📄" : /sheet|excel|xls/i.test(a.tipo || a.nombre) ? "📊" : "📎"}</span>}
+                <span style={{ textAlign: "center", wordBreak: "break-word", fontWeight: 600 }}>{a.nombre}</span>
+                <span style={{ color: C.suave }}>{pesoTxt(a.tamano)} · {links[a.ruta] ? "Ver / descargar" : "…"}</span>
+              </a>))}
+          </div>}
+    </div>
+  );
+}
+
+// ── Responder desde el Brain (CECO del equipo): sale desde postventa@ en el mismo hilo ──
+const MAX_ADJ = 3 * 1024 * 1024;
+function ResponderBrain({ x, quien, onListo }) {
+  const c = x.caso;
+  const [texto, setTexto] = useState("");
+  const [archivos, setArchivos] = useState([]);
+  const [msg, setMsg] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const pendiente = (x.respuestasBrain || []).some((r) => r.estado === "por_enviar");
+  const total = archivos.reduce((a, f) => a + f.size, 0);
+  const enviar = async () => {
+    if (texto.trim().length < 10) { setMsg("Escribe la respuesta al cliente (al menos 10 letras)."); return; }
+    if (total > MAX_ADJ) { setMsg("Los adjuntos superan 3 MB en total: el correo no saldría. Quita alguno o achica las fotos."); return; }
+    if (!window.confirm(`¿Enviar esta respuesta a ${c.de_nombre || c.de_correo} desde postventa@bigticket.cl, en el mismo hilo?`)) return;
+    setEnviando(true); setMsg("");
+    try {
+      const adj = [];
+      for (const f of archivos) {
+        const ruta = `cc/${c.id}/respuesta/${Date.now()}_${f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.\-]+/g, "_")}`;
+        const r = await fetch(`${CL_URL}/storage/v1/object/${BUCKET}/${ruta.split("/").map(encodeURIComponent).join("/")}`, {
+          method: "POST", headers: { apikey: CL_KEY, Authorization: `Bearer ${CL_KEY}`, "Content-Type": f.type || "application/octet-stream", "x-upsert": "true" }, body: f });
+        if (!r.ok) throw new Error(`no se pudo subir ${f.name} (${r.status})`);
+        adj.push({ nombre: f.name, ruta, tipo: f.type || null, tamano: f.size });
+      }
+      await api("cc_respuestas_cl", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ caso_id: c.id, texto: texto.trim(), adjuntos: adj, por: quien, estado: "por_enviar" }) });
+      setTexto(""); setArchivos([]); setMsg("✓ Respuesta guardada: sale desde postventa@ en unos 5 minutos y queda en el historial."); onListo();
+    } catch (e) { setMsg("No se pudo guardar la respuesta: " + e.message); }
+    setEnviando(false);
+  };
+  return (
+    <div style={{ marginTop: 12, background: "#fff", border: `1px solid ${C.navy}`, borderRadius: 12, padding: "12px 14px" }}>
+      <div style={{ fontSize: 14, fontWeight: 800, color: C.navy }}>Responder al cliente desde postventa@</div>
+      <div style={{ fontSize: 12, color: C.suave, marginBottom: 8 }}>
+        Sale tal cual la escribes, en el mismo hilo del correo{c.de_correo ? ` de ${c.de_correo}` : ""}. El Biggy deja un comentario en el historial, pero no la frena.
+        {x.cerrado ? " Este caso ya tiene una respuesta: si escribes otra, sale como un nuevo correo en el hilo." : ""}
+      </div>
+      {c.debe_decir && <div style={{ fontSize: 12, background: C.grisTenue, borderRadius: 8, padding: "6px 10px", marginBottom: 8 }}><b>La respuesta debe decir:</b> {String(c.debe_decir).split("\n").join(" · ")}</div>}
+      <textarea rows={6} style={{ ...inp, width: "100%", boxSizing: "border-box", resize: "vertical" }} placeholder="Estimado(a)…" value={texto} onChange={(e) => setTexto(e.target.value)} disabled={pendiente || enviando} />
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+        <label style={{ ...boton(false), display: "inline-block" }}>📎 Adjuntar
+          <input type="file" multiple style={{ display: "none" }} onChange={(e) => setArchivos([...archivos, ...Array.from(e.target.files || [])])} disabled={pendiente || enviando} /></label>
+        {archivos.map((f, i) => <span key={i} style={{ fontSize: 12, background: C.grisTenue, borderRadius: 8, padding: "3px 8px" }}>{f.name} · {pesoTxt(f.size)}
+          <button onClick={() => setArchivos(archivos.filter((_, j) => j !== i))} style={{ border: "none", background: "none", cursor: "pointer", color: C.rojo, fontWeight: 700 }}>×</button></span>)}
+        {archivos.length > 0 && <span style={{ fontSize: 11.5, color: total > MAX_ADJ ? C.rojo : C.suave }}>{pesoTxt(total)} de 3 MB</span>}
+        <span style={{ flex: 1 }} />
+        <button style={boton(true)} onClick={enviar} disabled={pendiente || enviando}>{pendiente ? "Enviando…" : enviando ? "Guardando…" : "Enviar respuesta"}</button>
+      </div>
+      {msg && <div style={{ fontSize: 12, marginTop: 8, color: msg.startsWith("✓") ? C.verde : C.rojo, fontWeight: 600 }}>{msg}</div>}
     </div>
   );
 }
