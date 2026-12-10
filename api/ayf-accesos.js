@@ -40,7 +40,8 @@ function llaveServicioMX() {
 
 function urlBitacora() {
   const u = (process.env.BITACORA_URL || '').trim().replace(/\/+$/, '');
-  return /^https:\/\/[^\s/]+$/.test(u) ? u : null;
+  // Con barra final: Supabase compara contra su lista de direcciones permitidas ("…vercel.app/**" no acepta la dirección sin "/").
+  return /^https:\/\/[^\s/]+$/.test(u) ? u + '/' : null;
 }
 
 export default async function handler(req, res) {
