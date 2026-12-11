@@ -27,6 +27,7 @@ import IndicadoresCL from "./cl/Indicadores";
 import AyudaCL from "./cl/Ayuda";
 import ModuloMantenedorCL from "./cl/Mantenedor";
 import ControlAyF from "./ControlAyF";
+import BTUniversity from "./BTUniversity";
 const PIPE_ID = "306833898";
 
 // Devuelve el periodo "operativo" actual (mes en México) en formato YYYY-MM
@@ -156,7 +157,10 @@ const MODULOS_LABELS = {
   salud: "Salud del sistema",
   configuracion: "Configuración",
   control_ayf: "Control AyF",
+  bt_university: "BT University",
 };
+// BT University: solo superadmin de Chile y México; el permiso real de escritura lo da la base.
+const esBTUniversity = (u, p) => u?.rol === "superadmin" && (p === "Chile" || p === "México");
 // Control de AyF: solo decide si aparece la pestaña; el acceso real lo restringe la base (ayf.acceso_control).
 const CONTROL_AYF_EMAILS = ["alejandra.degollada@bigticket.cl", "esteban.dussaut@bigticket.cl", "eduardo.stine@bigticket.cl"];
 const esControlAyF = (u) => !!u?.email && CONTROL_AYF_EMAILS.includes(String(u.email).toLowerCase());
@@ -8921,7 +8925,8 @@ export default function App() {
   const modsBase = pais === "Chile" && accesosCL && Array.isArray(accesosCL.modulos)
     ? MODULOS_POR_PAIS.Chile.superadmin.filter((k) => accesosCL.modulos.includes(k))
     : modsCodigo;
-  const mods = esControlAyF(usuario) ? [...modsBase, "control_ayf"] : modsBase;
+  const extras = [...(esControlAyF(usuario) ? ["control_ayf"] : []), ...(esBTUniversity(usuario, pais) ? ["bt_university"] : [])];
+  const mods = extras.length ? [...modsBase, ...extras] : modsBase;
   const tabActivo = mods.includes(tab) ? tab : (mods[0] || null);
   const paisCfg = PAIS_SELECT_CFG[pais] || null;
   return (
@@ -8932,6 +8937,7 @@ export default function App() {
         ocultas={pais === "Chile" && accesosCL ? accesosCL.ocultas : null}
         extra={pais === "Chile" ? <><CampanaAvisosCL usuario={usuario} onIr={(m) => { if (mods.includes(m)) setTab(m); }} /><AyudaCL usuario={usuario} /></> : null}>
         {tabActivo === "control_ayf" && esControlAyF(usuario) && <ControlAyF usuario={usuario} />}
+        {tabActivo === "bt_university" && esBTUniversity(usuario, pais) && <BTUniversity usuario={usuario} pais={pais} />}
         {tabActivo === "pool_meli_mx" && <ModuloPoolMeliMX usuario={usuario} />}
         {tabActivo === "certificaciones" && <ModuloCertificacionesMadre />}
         {tabActivo === "empresas" && <ModuloEmpresas />}
