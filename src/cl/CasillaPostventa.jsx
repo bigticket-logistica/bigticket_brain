@@ -107,7 +107,7 @@ function filaNueva(c, tareas, sups, evals, ahora, resps = [], sla = {}) {
     const ult = resps[resps.length - 1];
     return {
       clave: `cc:${c.id}`, tipo: "nuevo", caso: c, tareas: ts, respuestasBrain: resps, equipo: true, fechaIso: c.recibido_en, asunto: c.asunto || "(sin asunto)",
-      canal: "Correo", cliente: c.cliente, de: c.de_nombre || c.de_correo,
+      canal: c.origen === "portal" ? `Portal · ${c.ticket_tipo || "solicitud"}` : "Correo", cliente: c.cliente, de: c.origen === "portal" ? (c.contacto_nombre || c.contacto_correo) : (c.de_nombre || c.de_correo),
       ordenes: ordenes.map((o) => o.orden).join(" · "), zona: "",
       cecos: [CECO_EQUIPO], supervisores: ["Equipo Cuidado al Cliente"], porAsignar: false, cerrado, abierto: !cerrado,
       respuesta: cerrado ? ["Respondida al cliente", C.verde, `Desde el Brain · ${fecha(c.cerrado_en)}`]
@@ -122,7 +122,7 @@ function filaNueva(c, tareas, sups, evals, ahora, resps = [], sla = {}) {
   }
   return {
     clave: `cc:${c.id}`, tipo: "nuevo", caso: c, tareas: ts, fechaIso: c.recibido_en, asunto: c.asunto || "(sin asunto)",
-    canal: "Correo", cliente: c.cliente, de: c.de_nombre || c.de_correo,
+    canal: c.origen === "portal" ? `Portal · ${c.ticket_tipo || "solicitud"}` : "Correo", cliente: c.cliente, de: c.origen === "portal" ? (c.contacto_nombre || c.contacto_correo) : (c.de_nombre || c.de_correo),
     ordenes: ordenes.map((o) => o.orden).join(" · "), zona: [...new Set(ordenes.filter((o) => o.encontrada).map((o) => [o.comuna, zona(o.region)].filter(Boolean).join(" · ")))].join(", "),
     cecos, supervisores: cecos.map((k) => (sups[claveCeco(k)] || {}).supervisor || "sin supervisor"),
     porAsignar: c.estado === "por_asignar", cerrado, abierto: !cerrado,
@@ -154,7 +154,10 @@ function filaPipefy(c, sups, evals) {
   };
 }
 
-export default function CasillaPostventa({ usuario }) {
+// canal="portal": Casilla operador logístico (solicitudes del portal B2B y B2C, paso 5).
+export default function CasillaPostventa({ usuario, canal = "correo" }) {
+  const OL = canal === "portal";
+  const NOMBRE = OL ? "Casilla operador logístico" : "Casilla postventa";
   const quien = (usuario && (usuario.nombre || usuario.email)) || "Brain";
   const [d, setD] = useState(null);
   const [error, setError] = useState("");
@@ -165,15 +168,15 @@ export default function CasillaPostventa({ usuario }) {
   const cargar = useCallback(async () => {
     try {
       const [casos, tareas, viejos, sups, evals, sla, cfg, resps, manual] = await Promise.all([
-        suave("cc_casos_cl?select=*&order=recibido_en.desc&limit=3000", null),
+        suave(`cc_casos_cl?${OL ? "origen=eq.portal" : "or=(origen.is.null,origen.neq.portal)"}&select=*&order=recibido_en.desc&limit=3000`, null),
         api("postventa_tareas_cl?card_id=like.cc:*&select=*&limit=6000"),
-        api("canon_casos_cl?canal=in.(correo,formulario)&select=card_id,canal,creado_en,cerrado_en,titulo,pedido,mandante,remitente,correo,texto,ceco,supervisor,comuna,region,estado_pedido,ordenes_resumen,respuesta,revision_calificacion,revision_falta,revision_razon,biggy_resumen,fase&order=creado_en.desc&limit=3000"),
+        api(`canon_casos_cl?canal=${OL ? "eq.portal" : "in.(correo,formulario)"}&select=card_id,canal,creado_en,cerrado_en,titulo,pedido,mandante,remitente,correo,texto,ceco,supervisor,comuna,region,estado_pedido,ordenes_resumen,respuesta,revision_calificacion,revision_falta,revision_razon,biggy_resumen,fase&order=creado_en.desc&limit=3000`),
         api("vw_ceco_supervisor_hoy_cl?select=ceco,supervisor,correos"),
         api("postventa_evaluacion_cl?tema=eq.revision&select=card_id,veredicto,comentario,creado_en&order=creado_en"),
-        api("postventa_sla_cl?origen=eq.canon_correo&select=sla_horas,aviso_horas,sin_domingos"),
+        api(`postventa_sla_cl?origen=eq.${OL ? "portal_reclamo" : "canon_correo"}&select=sla_horas,aviso_horas,sin_domingos`),
         api("postventa_config_cl?clave=in.(casilla_postventa_desde,pipefy_activo,biggy_conversa)&select=clave,valor"),
         suave("cc_respuestas_cl?select=*&order=id&limit=5000", []),
-        suave("postventa_tareas_cl?estado=eq.revision_manual&select=*&order=respondida_en&limit=300", []),
+        suave(`postventa_tareas_cl?estado=eq.revision_manual&${OL ? "origen=eq.casilla_portal" : "or=(origen.is.null,origen.neq.casilla_portal)"}&select=*&order=respondida_en&limit=300`, []),
       ]);
       const rp = {}; for (const r of resps || []) (rp[r.caso_id] = rp[r.caso_id] || []).push(r);
       const sp = {}; for (const s of sups || []) sp[claveCeco(s.ceco)] = s;
@@ -182,7 +185,7 @@ export default function CasillaPostventa({ usuario }) {
       setD({ casos, tareas: tk, viejos: (viejos || []).filter((c) => c.canal === "formulario" ? /canon/i.test(c.mandante || "") : true),
         sups: sp, listaSups: sups || [], evals: ev, evalsLista: evals || [], resps: rp, manual: manual || [], sla: (sla || [])[0] || {}, cfg: Object.fromEntries((cfg || []).map((x) => [x.clave, x.valor])) });
       setError("");
-    } catch (e) { setError("No se pudo cargar la Casilla postventa: " + e.message); }
+    } catch (e) { setError(`No se pudo cargar la ${NOMBRE}: ` + e.message); }
   }, []);
   useEffect(() => { cargar(); const t = setInterval(cargar, 60000); return () => clearInterval(t); }, [cargar]);
   useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 30000); return () => clearInterval(t); }, []);
@@ -197,7 +200,7 @@ export default function CasillaPostventa({ usuario }) {
   }, [d, ahora]);
 
   if (error && !d) return <div style={{ ...tarjeta, color: C.rojo }}>{error}</div>;
-  if (!d) return <div style={{ ...tarjeta, color: C.suave }}>Cargando la Casilla postventa…</div>;
+  if (!d) return <div style={{ ...tarjeta, color: C.suave }}>Cargando la {NOMBRE}…</div>;
 
   const sinTabla = d.casos === null;
   const encendida = !!d.cfg.casilla_postventa_desde;
@@ -227,14 +230,14 @@ export default function CasillaPostventa({ usuario }) {
     const csv = "﻿" + [cab, ...rows].map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `casilla_postventa_${hoyCL()}.csv`; a.click();
+    a.download = `${OL ? "casilla_operador_logistico" : "casilla_postventa"}_${hoyCL()}.csv`; a.click();
   };
 
   return (
     <div>
       <div style={{ marginBottom: 14 }}>
-        <div style={{ fontSize: 26, fontWeight: 800, color: C.navy, letterSpacing: -.3 }}>Casilla postventa</div>
-        <div style={{ fontSize: 13, color: C.suave }}>Todo lo que llega al correo postventa@bigticket.cl se ve aquí, para que nada se pierda · SLA de {slaH} horas{d.sla.sin_domingos ? " sin contar el domingo" : ""} · aviso cuando quedan {avisoH}</div>
+        <div style={{ fontSize: 26, fontWeight: 800, color: C.navy, letterSpacing: -.3 }}>{NOMBRE}</div>
+        <div style={{ fontSize: 13, color: C.suave }}>{OL ? "Las solicitudes que los clientes B2B y B2C crean en su portal (Post Venta) se ven aquí; la respuesta les llega por correo desde postventa@" : "Todo lo que llega al correo postventa@bigticket.cl se ve aquí, para que nada se pierda"} · SLA de {slaH} horas{d.sla.sin_domingos ? " sin contar el domingo" : ""} · aviso cuando quedan {avisoH}</div>
       </div>
       {error && <div style={{ ...tarjeta, color: C.rojo, marginBottom: 12, padding: "10px 14px" }}>{error}</div>}
       {(sinTabla || !encendida) && (
@@ -243,11 +246,13 @@ export default function CasillaPostventa({ usuario }) {
         </div>)}
 
       <div style={{ ...tarjeta, marginBottom: 14 }}>
-        <div style={{ fontSize: 11, fontWeight: 800, color: C.suave, letterSpacing: .6, marginBottom: 10 }}>CÓMO SE ASIGNA SOLO CADA CORREO</div>
+        <div style={{ fontSize: 11, fontWeight: 800, color: C.suave, letterSpacing: .6, marginBottom: 10 }}>{OL ? "CÓMO SE ASIGNA SOLA CADA SOLICITUD" : "CÓMO SE ASIGNA SOLO CADA CORREO"}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-          {[["1 · Llega el correo", "Se crea el caso con su asunto"], ["2 · Una regla reconoce al cliente", "Por asunto o remitente (Mantenedor › Automatizaciones)"],
+          {(OL ? [["1 · El cliente crea la solicitud", "En su portal, sobre una OT (reclamo, cancelación o finanzas)"], ["2 · El cliente define el CECO", "Mantenedor › Clientes del portal. Finanzas: lo responde el equipo"],
+            ["3 · Tarea al supervisor", "En su bitácora, con el estado de la OT en el portal"], ["4 · El Biggy audita", "Completa: sale al cliente. Incompleta: vuelve"],
+            ["5 · Respuesta por correo", "Desde postventa@ al correo del cliente; queda anotada en la solicitud"], ["6 · Tú haces seguimiento", "Y le enseñas buenas prácticas al Biggy"]] : [["1 · Llega el correo", "Se crea el caso con su asunto"], ["2 · Una regla reconoce al cliente", "Por asunto o remitente (Mantenedor › Automatizaciones)"],
             ["3 · Se asigna el CECO", "Canon: por comuna de la orden. Otros: por su regla"], ["4 · Tarea al supervisor", "En su bitácora, según Mantenedor"],
-            ["5 · El Biggy audita", "Completa: sale al mandante. Incompleta: vuelve"], ["6 · Tú haces seguimiento", "Y le enseñas buenas prácticas al Biggy"]].map(([t, x], i) => (
+            ["5 · El Biggy audita", "Completa: sale al mandante. Incompleta: vuelve"], ["6 · Tú haces seguimiento", "Y le enseñas buenas prácticas al Biggy"]]).map(([t, x], i) => (
             <div key={t} style={{ background: i === 5 ? C.naranjaTenue : C.grisTenue, border: `1px solid ${i === 5 ? C.naranja : C.grisTenue}`, borderRadius: 10, padding: "10px 12px" }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: C.navy }}>{t}</div><div style={{ fontSize: 12, color: C.suave }}>{x}</div>
             </div>))}
@@ -388,7 +393,9 @@ function Historial({ x, sups, quien, onListo }) {
   let pasos;
   if (x.tipo === "nuevo") {
     pasos = [
-      ["Caso creado", `${fecha(c.recibido_en)} · llegó por correo de ${c.de_nombre || c.de_correo}${c.resumen ? `. Pide: ${c.resumen}` : ""}`, "hecho"],
+      ["Caso creado", c.origen === "portal"
+        ? `${fecha(c.recibido_en)} · solicitud #${c.ticket_id || "?"} del portal (${c.ticket_tipo || "—"}) · OT ${c.ot || "—"} · de ${c.contacto_nombre || "—"} <${c.contacto_correo || "sin correo"}>${c.contacto_telefono ? ` · ${c.contacto_telefono}` : ""}${c.resumen ? `. Pide: ${c.resumen}` : ""}${c.estado_portal ? ` · estado en el portal: ${c.estado_portal}` : ""}`
+        : `${fecha(c.recibido_en)} · llegó por correo de ${c.de_nombre || c.de_correo}${c.resumen ? `. Pide: ${c.resumen}` : ""}`, "hecho"],
       ["El Biggy lo asignó", c.estado === "por_asignar" ? `Por asignar: ${c.motivo || "—"}` : c.regla_txt ? `${c.regla_txt} · CECO ${x.cecos.join(", ") || "—"}` : (primero("asignacion") || {}).detalle || "—", c.estado === "por_asignar" ? "observado" : x.cecos.length ? "hecho" : "pendiente"],
       x.equipo ? ["Lo responde el equipo", "Equipo Cuidado al Cliente, desde el Brain (sin tarea en la bitácora)", "hecho"] : ["Enviado al supervisor", ts.length ? ts.map((t) => `Tarea a ${(sups.find((s) => claveCeco(s.ceco) === claveCeco(t.ceco)) || {}).supervisor || t.ceco} · ${fecha(t.creada_en)}`).join(" · ") : "Todavía no", ts.length ? "hecho" : "pendiente"],
       x.equipo ? ["El equipo respondió", rb.length ? rb.map((r) => `${fecha(r.creado_en)} · ${r.por || "Equipo"} · «${String(r.texto).slice(0, 300)}»${r.estado === "error" ? ` · no se pudo enviar: ${r.error || ""}` : r.estado === "por_enviar" ? " · enviando…" : ""}`).join(" · ") : "Sin respuesta todavía", rb.some((r) => r.estado === "enviada") ? "hecho" : rb.some((r) => r.estado === "error") ? "observado" : "pendiente"]
@@ -632,7 +639,7 @@ function ResponderBrain({ x, quien, onListo }) {
   const enviar = async () => {
     if (texto.trim().length < 10) { setMsg("Escribe la respuesta al cliente (al menos 10 letras)."); return; }
     if (total > MAX_ADJ) { setMsg("Los adjuntos superan 3 MB en total: el correo no saldría. Quita alguno o achica las fotos."); return; }
-    if (!window.confirm(`¿Enviar esta respuesta a ${c.de_nombre || c.de_correo} desde postventa@bigticket.cl, en el mismo hilo?`)) return;
+    if (!window.confirm(c.origen === "portal" ? `¿Enviar esta respuesta por correo a ${c.contacto_correo || "el cliente"} desde postventa@bigticket.cl?` : `¿Enviar esta respuesta a ${c.de_nombre || c.de_correo} desde postventa@bigticket.cl, en el mismo hilo?`)) return;
     setEnviando(true); setMsg("");
     try {
       const adj = [];
@@ -653,7 +660,7 @@ function ResponderBrain({ x, quien, onListo }) {
     <div style={{ marginTop: 12, background: "#fff", border: `1px solid ${C.navy}`, borderRadius: 12, padding: "12px 14px" }}>
       <div style={{ fontSize: 14, fontWeight: 800, color: C.navy }}>Responder al cliente desde postventa@</div>
       <div style={{ fontSize: 12, color: C.suave, marginBottom: 8 }}>
-        Sale tal cual la escribes, en el mismo hilo del correo{c.de_correo ? ` de ${c.de_correo}` : ""}. El Biggy deja un comentario en el historial, pero no la frena.
+        {c.origen === "portal" ? `Sale tal cual la escribes, como correo nuevo a ${c.contacto_correo || "(la solicitud no trae correo)"}, con el N° de solicitud y la OT en el asunto.` : `Sale tal cual la escribes, en el mismo hilo del correo${c.de_correo ? ` de ${c.de_correo}` : ""}.`} El Biggy deja un comentario en el historial, pero no la frena.
         {x.cerrado ? " Este caso ya tiene una respuesta: si escribes otra, sale como un nuevo correo en el hilo." : ""}
       </div>
       {c.debe_decir && <div style={{ fontSize: 12, background: C.grisTenue, borderRadius: 8, padding: "6px 10px", marginBottom: 8 }}><b>La respuesta debe decir:</b> {String(c.debe_decir).split("\n").join(" · ")}</div>}

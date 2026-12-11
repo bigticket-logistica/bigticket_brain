@@ -988,12 +988,7 @@ export default function ModuloPnrCL({ usuario }) {
 
       {vista === "casilla_pv" && <CasillaPostventa usuario={usuario} />}
 
-      {vista === "casilla_ol" && (
-        <div style={{ background: "#fff", border: `1px solid ${C.borde}`, borderRadius: 14, padding: "18px 20px", color: C.suave, fontSize: 13 }}>
-          <div style={{ fontSize: 20, fontWeight: 800, color: C.navy, marginBottom: 4 }}>Casilla operador logístico</div>
-          Las solicitudes que los clientes B2B y B2C crean en su portal llegarán aquí y su respuesta volverá al portal. Se construye en el paso 5,
-          junto con el equipo de Luisa. Los clientes del portal y su CECO ya se configuran en Mantenedor › Cuidado al Cliente.
-        </div>)}
+      {vista === "casilla_ol" && <CasillaPostventa usuario={usuario} canal="portal" />}
 
       {error && (
         <div style={{ background: C.ladrilloTenue, border: `1px solid ${C.ladrillo}55`, color: C.ladrillo,
