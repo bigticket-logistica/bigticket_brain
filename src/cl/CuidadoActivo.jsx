@@ -5285,7 +5285,7 @@ function KmNoOperativos({ mes, quien }) {
       if (c === null) return;
       comentario = c;
     }
-    try { const r = await rpc("fn_kmno_resolver", { p_evento: x.id, p_justificada: just, p_motivo: just ? mot : null, p_nota: comentario || null, p_por: quien }); setMsg("✓ " + r); setAbierto(null); setMot(""); setNota(""); cargar(); } catch (e) { setMsg(e.message); }
+    try { const r = await rpc("fn_kmno_resolver", { p_evento: x.id, p_justificada: just, p_motivo: just ? mot : null, p_nota: comentario || null, p_por: quien }); setMsg("✓ " + r); setAbierto(null); setMot(""); setNota(""); cargar(); } catch (e) { setMsg(e.message); window.alert(`No se pudo ${just ? "justificar" : "confirmar"} la ${x.patente} del ${fechaCL(x.fecha)}:\n\n${e.message}`); }   // el aviso de arriba no se ve si la lista está bajada
   };
   const anular = async (x) => { const nota = window.prompt("¿Por qué se anula? (por ejemplo, error de datos)"); if (!nota) return; try { await rpc("fn_kmno_anular", { p_id: x.id, p_nota: nota, p_por: quien }); cargar(); } catch (e) { alert(e.message); } };
   const act = filas.filter((x) => !x.anulado);
