@@ -5269,7 +5269,7 @@ function KmNoOperativos({ mes, quien }) {
   const [filas, setFilas] = useState(null);
   const [motivos, setMotivos] = useState([]);
   const [f, setF] = useState({ texto: "", estado: "" });
-  const [abierto, setAbierto] = useState(null), [mot, setMot] = useState(""), [msg, setMsg] = useState("");
+  const [abierto, setAbierto] = useState(null), [mot, setMot] = useState(""), [nota, setNota] = useState(""), [msg, setMsg] = useState("");
   const cargar = async () => {
     const hasta = sumarDias(`${mes}-01`, 32).slice(0, 7) + "-01";
     const [e, m] = await Promise.all([api(`ca_kmno_eventos_cl?fecha=gte.${mes}-01&fecha=lt.${hasta}&select=*&order=fecha.desc,patente&limit=3000`), rpc("fn_kmno_motivos").catch(() => [])]);
@@ -5279,8 +5279,13 @@ function KmNoOperativos({ mes, quien }) {
   if (filas === null) return <div style={{ color: C.tenue }}>Cargando…</div>;
   const resolver = async (x, just) => {
     if (just && !mot) { setMsg("Elige el motivo."); return; }
-    if (!just && !window.confirm(`¿Confirmar los ${Math.round(x.km_fuera)} km no operativos de la ${x.patente} del ${fechaCL(x.fecha)}? Se avisa al transportista con el costo.`)) return;
-    try { const r = await rpc("fn_kmno_resolver", { p_evento: x.id, p_justificada: just, p_motivo: just ? mot : null, p_nota: null, p_por: quien }); setMsg("✓ " + r); setAbierto(null); setMot(""); cargar(); } catch (e) { setMsg(e.message); }
+    let comentario = just ? nota : "";
+    if (!just) {   // 11-12-2026: confirmar también pide un comentario (opcional) y queda en el historial con quién y cuándo
+      const c = window.prompt(`¿Confirmar los ${Math.round(x.km_fuera)} km no operativos de la ${x.patente} del ${fechaCL(x.fecha)}? Se avisa al transportista con el costo.\n\nComentario (opcional):`, "");
+      if (c === null) return;
+      comentario = c;
+    }
+    try { const r = await rpc("fn_kmno_resolver", { p_evento: x.id, p_justificada: just, p_motivo: just ? mot : null, p_nota: comentario || null, p_por: quien }); setMsg("✓ " + r); setAbierto(null); setMot(""); setNota(""); cargar(); } catch (e) { setMsg(e.message); }
   };
   const anular = async (x) => { const nota = window.prompt("¿Por qué se anula? (por ejemplo, error de datos)"); if (!nota) return; try { await rpc("fn_kmno_anular", { p_id: x.id, p_nota: nota, p_por: quien }); cargar(); } catch (e) { alert(e.message); } };
   const act = filas.filter((x) => !x.anulado);
@@ -5317,13 +5322,17 @@ function KmNoOperativos({ mes, quien }) {
               <td style={celda} title={`Ruta ${Math.round(x.km_ruta)} + traslado ${Math.round(x.km_traslado)} + adicionales ${Math.round(x.km_adic || 0)}`}>{Math.round(x.km_cubiertos)}</td>
               <td style={{ ...celda, fontWeight: 800, color: C.ambar }}>{Math.round(x.km_fuera)}</td>
               <td style={celda} title={x.litros ? `${x.litros} lt × ${pesos(x.precio_litro)} + mantención ${pesos(x.monto_mantencion)}` : ""}>{x.monto_total != null ? pesos(x.monto_total) : "—"}</td>
-              <td style={celda}>{est(x)}{x.motivo && <div style={{ fontSize: 11, color: C.tenue }}>{x.motivo}</div>}{x.resuelto_por && <div style={{ fontSize: 11, color: C.tenue }}>{x.resuelto_por}</div>}</td>
+              <td style={celda}>{est(x)}{x.motivo && <div style={{ fontSize: 11, color: C.suave, fontWeight: 600 }}>{x.motivo}</div>}
+                {x.nota && <div style={{ fontSize: 11, color: C.suave, whiteSpace: "normal", maxWidth: 220 }}>«{x.nota}»</div>}
+                {x.resuelto_por && <div style={{ fontSize: 11, color: C.tenue }}>{x.estado === "confirmada" ? "Confirmó" : x.estado === "justificada" ? "Justificó" : "Por"} {x.resuelto_por === "sistema" ? "el sistema (sin respuesta en el plazo)" : x.resuelto_por}{x.resuelto_at ? ` · ${new Date(x.resuelto_at).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}</div>}
+                {x.anulado && x.anulado_por && <div style={{ fontSize: 11, color: C.tenue }}>Anuló {x.anulado_por}{x.anulado_nota ? ` · ${x.anulado_nota}` : ""}</div>}</td>
               <td style={{ ...celda, whiteSpace: "nowrap" }}>
                 {!x.anulado && x.estado === "pendiente" && (abierto === x.id ? (
                   <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
                     <select style={{ ...inp, padding: "3px 6px" }} value={mot} onChange={(e) => setMot(e.target.value)}><option value="">Motivo…</option>{motivos.map((m) => <option key={m}>{m}</option>)}</select>
+                    <input style={{ ...inp, padding: "3px 6px", width: 200 }} placeholder="Comentario (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} />
                     <a style={{ cursor: "pointer", color: C.verde, fontWeight: 700 }} onClick={() => resolver(x, true)}>Guardar</a>
-                    <a style={{ cursor: "pointer", color: C.tenue }} onClick={() => { setAbierto(null); setMot(""); }}>Cancelar</a>
+                    <a style={{ cursor: "pointer", color: C.tenue }} onClick={() => { setAbierto(null); setMot(""); setNota(""); }}>Cancelar</a>
                   </span>
                 ) : (
                   <span style={{ display: "inline-flex", gap: 10 }}>
@@ -5358,6 +5367,9 @@ function MantKmNo({ quien }) {
         {fila("Avisos antes de multar", "La vez siguiente es multa, y cada una de ahí en adelante", <input type="number" min="0" style={{ ...inp, width: 90 }} defaultValue={cfg.kmno_avisos} onBlur={(e) => e.target.value !== "" && e.target.value !== cfg.kmno_avisos && g("kmno_avisos", e.target.value)} />)}
         {fila("Se cuenta por", "Cada patente lleva su conteo, o se suman todas las de la empresa", <select style={inp} value={cfg.kmno_por || "patente"} onChange={(e) => g("kmno_por", e.target.value)}><option value="patente">Patente</option><option value="empresa">Empresa</option></select>)}
         {fila("El conteo se reinicia", "Cada mes parte de cero, o se acumula siempre", <select style={inp} value={cfg.kmno_reinicio || "mes"} onChange={(e) => g("kmno_reinicio", e.target.value)}><option value="mes">Cada mes</option><option value="nunca">Nunca</option></select>)}
+        {fila("Motivos de justificación", "Uno por línea. Son los que aparecen al justificar en el Brain y en la bitácora; al quitar uno, los días ya justificados conservan el suyo.",
+          <textarea rows={6} style={{ ...inp, width: "100%", boxSizing: "border-box", fontFamily: "inherit" }} defaultValue={String(cfg.kmno_motivos || "").split(",").map((x) => x.trim()).filter(Boolean).join("\n")}
+            onBlur={(e) => { const v = e.target.value.split("\n").map((x) => x.replace(/,/g, " ").trim()).filter(Boolean).join(","); if (v && v !== cfg.kmno_motivos) g("kmno_motivos", v); }} />)}
         {fila("Multa que se aplica", "Falta del Anexo III (el monto se edita en Multas del Anexo III)", <select style={inp} value={cfg.kmno_falta || "14"} onChange={(e) => g("kmno_falta", e.target.value)}>{multas.map((m) => <option key={m.numero} value={m.numero}>N.º {m.numero} · {m.falta} ({m.monto} {m.unidad})</option>)}</select>)}
       </div>
     </div>
